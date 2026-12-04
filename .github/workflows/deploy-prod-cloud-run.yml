@@ -1,0 +1,130 @@
+name: Deploy to Production Cloud Run
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod-cloud-run
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.ci
+      DJANGO_CI_MODE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+      - name: Run tests
+        run: uv run --frozen pytest
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-cloud-run-coverage-reports
+          path: |
+            coverage.xml
+            htmlcov/
+          if-no-files-found: warn
+
+  deploy:
+    name: Migrate and Deploy Production
+    needs: test
+    environment: prod
+    runs-on: ubuntu-latest
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION || secrets.GCP_REGION || 'us-west2' }}
+      PROD_DB_INSTANCE: ${{ vars.PROD_DB_INSTANCE || secrets.PROD_DB_INSTANCE || vars.GCP_DB_INSTANCE || secrets.GCP_DB_INSTANCE || 'wildepoddb' }}
+      PROD_SETTINGS_NAME: ${{ vars.PROD_SETTINGS_NAME || secrets.PROD_SETTINGS_NAME || 'django_settings' }}
+      GAR_REPO: ${{ vars.PROD_GAR_REPO || 'staging-repo' }}
+      RUNTIME_SERVICE_ACCOUNT: ${{ vars.PROD_CLOUD_RUN_SERVICE_ACCOUNT }}
+      SERVICE_NAME: wildepod-prod
+      MIGRATION_JOB: wildepod-prod-migrate
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment configuration
+        run: |
+          set -euo pipefail
+          : "${GCP_PROJECT_ID:?Set GCP_PROJECT_ID in GitHub variables or secrets}"
+          : "${GCP_REGION:?GCP_REGION is required}"
+          : "${PROD_DB_INSTANCE:?PROD_DB_INSTANCE is required}"
+          : "${PROD_SETTINGS_NAME:?PROD_SETTINGS_NAME is required}"
+          if [[ -z "$RUNTIME_SERVICE_ACCOUNT" ]]; then
+            RUNTIME_SERVICE_ACCOUNT="${GCP_PROJECT_ID}@appspot.gserviceaccount.com"
+          fi
+          echo "RUNTIME_SERVICE_ACCOUNT=$RUNTIME_SERVICE_ACCOUNT" >> "$GITHUB_ENV"
+          echo "IMAGE_URI=${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT_ID}/${GAR_REPO}/${SERVICE_NAME}:${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+      - name: Build and push container image
+        run: |
+          set -euo pipefail
+          docker build --platform=linux/amd64 -t "$IMAGE_URI" .
+          docker push "$IMAGE_URI"
+      - name: Configure production migration job
+        run: |
+          set -euo pipefail
+          if gcloud run jobs describe "$MIGRATION_JOB" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" >/dev/null 2>&1; then
+            operation=update
+          else
+            operation=create
+          fi
+          gcloud run jobs "$operation" "$MIGRATION_JOB" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --image="$IMAGE_URI" \
+            --command=/app/.venv/bin/python \
+            --args=manage.py,migrate,--noinput,--settings=config.settings.prod \
+            --set-cloudsql-instances="${GCP_PROJECT_ID}:${GCP_REGION}:${PROD_DB_INSTANCE}" \
+            --update-env-vars="GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID},SETTINGS_NAME=${PROD_SETTINGS_NAME},DJANGO_SETTINGS_MODULE=config.settings.prod" \
+            --service-account="$RUNTIME_SERVICE_ACCOUNT" \
+            --tasks=1 --parallelism=1 --max-retries=0 --memory=1Gi \
+            --quiet
+      - name: Run production migrations
+        run: |
+          gcloud run jobs execute "$MIGRATION_JOB" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --wait --quiet
+      - name: Deploy production revision to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --platform=managed \
+            --image="$IMAGE_URI" \
+            --command=/app/.venv/bin/gunicorn \
+            --args=config.wsgi.prod:application,--bind,0.0.0.0:8080,--workers,2,--threads,4 \
+            --add-cloudsql-instances="${GCP_PROJECT_ID}:${GCP_REGION}:${PROD_DB_INSTANCE}" \
+            --update-env-vars="GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID},SETTINGS_NAME=${PROD_SETTINGS_NAME},DJANGO_SETTINGS_MODULE=config.settings.prod" \
+            --service-account="$RUNTIME_SERVICE_ACCOUNT" \
+            --quiet
+      - name: Write deployment summary
+        run: |
+          service_url=$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format='value(status.url)')
+          {
+            echo "## Production Cloud Run"
+            echo "Service: $SERVICE_NAME"
+            echo "Image: $IMAGE_URI"
+            echo "URL: $service_url"
+          } >> "$GITHUB_STEP_SUMMARY"

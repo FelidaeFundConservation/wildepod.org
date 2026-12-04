@@ -81,6 +81,8 @@ jobs:
             --region=${{ env.GCP_REGION }} \
             --platform=managed \
             --add-cloudsql-instances="${{ env.GCP_PROJECT_ID }}:${{ env.GCP_REGION }}:${{ env.GCP_DB_INSTANCE }}" \
+            --update-env-vars="GOOGLE_CLOUD_PROJECT=${{ env.GCP_PROJECT_ID }},SETTINGS_NAME=${{ env.STAGING_SETTINGS_NAME }}" \
+            --service-account="${{ env.GCP_PROJECT_ID }}@appspot.gserviceaccount.com" \
             --quiet
 
   migrate:
@@ -109,7 +111,9 @@ jobs:
         uses: google-github-actions/setup-gcloud@v2
       - name: Download Cloud SQL Proxy
         run: |
-          curl -o cloud-sql-proxy https://googleapis.com
+          curl --fail --silent --show-error --location \
+            --output cloud-sql-proxy \
+            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.14.1/cloud-sql-proxy.linux.amd64
           chmod +x cloud-sql-proxy
       - name: Start Cloud SQL Proxy
         run: |
@@ -133,7 +137,6 @@ jobs:
           done
           exit 1
       - name: Run migrations
-        continue-on-error: true
         run: |
           set -o pipefail
           if ! uv run python manage.py migrate --settings=config.settings.staging 2>&1 | tee migration_output.txt; then
@@ -144,6 +147,6 @@ jobs:
         if: always()
         run: |
           echo "## Staging Migrations" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> \$GITHUB_STEP_SUMMARY
-          cat migration_output.txt 2>/dev/null || echo "(no migration output available)" >> \$GITHUB_STEP_SUMMARY
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat migration_output.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || echo "(no migration output available)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> $GITHUB_STEP_SUMMARY

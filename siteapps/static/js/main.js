@@ -26,6 +26,8 @@ function createCategoryWidget(widgetData, pipeline) {
         let currentUpdateStatus = currentClassBody ? currentClassBody.updated : false;
 
         // 3. Triggers callbacks on user action
+        // Picking a species saves it and closes the editor in one step, with no Ok click:
+        // the last argument is Annotorious's own "save immediately" flag.
         let addTag = function (evt) {
             if (currentClassBody) {
                 args.onUpdateBody(currentClassBody, {
@@ -34,7 +36,7 @@ function createCategoryWidget(widgetData, pipeline) {
                     value: evt.target.dataset.tag,
                     confidence: 1.0,
                     updated: true
-                });
+                }, true);
             } else {
                 args.onAppendBody({
                     type: 'TextualBody',
@@ -42,7 +44,7 @@ function createCategoryWidget(widgetData, pipeline) {
                     value: evt.target.dataset.tag,
                     confidence: 1.0,
                     updated: true
-                });
+                }, true);
             }
         }
 

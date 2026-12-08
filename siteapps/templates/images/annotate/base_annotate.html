@@ -39,7 +39,7 @@
             </div>
         </div>
     </div>
-    <div class="container mt-2 mt-md-3 annotation-container card-emphasis rounded bg-white">
+    <div class="container mt-2 mt-md-3 annotation-container rounded bg-white">
         {% if image %}
             <div class="container-fluid mt-2 mt-md-3">
                 <div class="row">
@@ -89,7 +89,9 @@
                             </button>
                         {% elif nav_mode == "links" %}
                             {# Paired as one control, because here they are two ends of one sequence #}
-                            <span class="btn-group mx-2 w-50" role="group" aria-label="Step through images">
+                            <span class="btn-group mx-2 w-50"
+                                  role="group"
+                                  aria-label="Step through images">
                                 {% if previous_image %}
                                     <a href="{% url 'images:image' previous_image.id %}"
                                        class="btn btn-outline-secondary"

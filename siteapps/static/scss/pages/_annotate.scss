@@ -49,8 +49,12 @@ svg.a9s-annotationlayer .a9s-inner.pink {
     padding-top: 1px;
     min-height: 89vh;
     max-height: 89vh;
-    filter: drop-shadow(10px 4px 4px #0000004c);
-    box-shadow: 0px 0px 3px 5px #0000007f;
+    // Both shadows as box-shadow, not filter: drop-shadow(). A filter makes this card a
+    // stacking context, which traps the Annotorious editor (z-index 99999) inside it, so
+    // the site header (z-index 1030, see layout/_nav.scss) paints over the editor's
+    // Person / Animal / Vehicle tabs whenever the editor opens near the top of the page.
+    // For that reason this card doesn't use .card-emphasis either.
+    box-shadow: 0px 0px 3px 5px #0000007f, 10px 4px 4px #0000004c;
 
     .r6o-editor {
         width: 767px !important;

@@ -7,11 +7,61 @@
 
 let hoveredAnnotation = null;
 
+// Case and accent insensitive, so "steller" finds "Steller's Jay" and "senor" would find "Señor".
+// Curly apostrophes count as straight ones: names like "Merriam’s Chipmunk" use the curly one,
+// and nobody types it.
+function normalizeForSearch(text) {
+    return text
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[\u2018\u2019]/g, "'")
+        .toLowerCase();
+}
+
+// Every species in one tab that matches the query, best matches first. A species matches when
+// each word of the query appears somewhere in its name, so "grey squ" finds "Eastern grey squirrel".
+// Names that start with the query come first, then names with a word that starts with it, then the
+// rest; the sort is stable, so ties keep the order the buttons are in.
+function searchSpecies(tab, query) {
+    const normalizedQuery = normalizeForSearch(query).trim();
+    const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) {
+        return [];
+    }
+
+    const matches = [];
+    for (const group of Object.values(tab["data"])) {
+        for (const item of group["items"]) {
+            const name = normalizeForSearch(item.name);
+            if (!tokens.every(token => name.includes(token))) {
+                continue;
+            }
+
+            let rank = 2;
+            if (name.startsWith(normalizedQuery)) {
+                rank = 0;
+            } else if (name.split(/[^a-z0-9]+/).some(word => word.startsWith(tokens[0]))) {
+                rank = 1;
+            }
+            matches.push({ item, rank });
+        }
+    }
+
+    matches.sort((a, b) => a.rank - b.rank);
+    return matches.map(match => match.item);
+}
+
 // Widget for category selection
 // Modified example from here - https://recogito.github.io/guides/editor-widgets/
 // This is a second order function that takes a list of categories and returns a category selection widget
 function createCategoryWidget(widgetData, pipeline) {
     widgetData = JSON.parse(widgetData)
+
+    // Annotorious builds the widget afresh whenever the annotation changes, tagging it included, so
+    // a click on a search match would come back as an empty search and the grouped list, with the
+    // new tag somewhere in a group, possibly a closed one: as if the click did nothing. The query is
+    // kept here, outside the widget, by a click on a match, and the next widget built takes it back.
+    let queryToRestore = null;
 
     return function (args) {
         // 1. Find the current class in the annotation, if any
@@ -108,6 +158,30 @@ function createCategoryWidget(widgetData, pipeline) {
 
         let container = document.createElement("div");
 
+        // Search lives in the Animal tab, where the long list is; Person and Vehicle hold a handful
+        // of buttons each. It searches animals only, as its place says, across every group, so
+        // nobody has to guess which group a species is in. While it holds a query the groups give
+        // way to one grid of matches. It stays pinned at the top while the list scrolls.
+        const searchTab = "animal";
+        const searchHtml = `
+            <div class="species-search-bar position-sticky top-0 bg-white text-start px-2 pb-2"
+                 style="z-index: 3;">
+                <div class="input-group">
+                    <span class="input-group-text bg-white"><i class="bi bi-search"></i></span>
+                    <input type="search"
+                           class="form-control species-search"
+                           placeholder="Search animals"
+                           aria-label="Search animals"
+                           autocomplete="off"
+                           spellcheck="false">
+                </div>
+                <div class="species-search-hint small text-muted mt-1"
+                     style="min-height: 1.5em;"
+                     aria-hidden="true"></div>
+                <div class="species-search-announcer visually-hidden" aria-live="polite"></div>
+            </div>
+            <div class="species-search-results m-2 p-2 row d-none"></div>`;
+
         // Show species for person, animal, and vehicle in separate tabs
         categoryTabsHtml = pipeline == "species" ? `
             <nav>
@@ -156,6 +230,8 @@ function createCategoryWidget(widgetData, pipeline) {
                         role="tabpanel"
                         aria-labelledby="nav-${key}-tab"
                         style="max-height: 75vh; overflow-y: auto;">
+                        ${key === searchTab ? searchHtml : ""}
+                        <div class="${key === searchTab ? "species-browse" : ""}">
                         ${
                             Object.entries(widgetData[key]["data"]).map(([key, values]) => {
                                 const hexKey = "C" + [...key]
@@ -197,6 +273,7 @@ function createCategoryWidget(widgetData, pipeline) {
                                 `
                             }).join('')
                         }
+                        </div>
                     </div>
                     `
                   }).join('')}
@@ -204,6 +281,200 @@ function createCategoryWidget(widgetData, pipeline) {
             </nav>` : "";
 
         container.innerHTML = `${categoryTabsHtml}`;
+
+        const searchInput = container.querySelector(".species-search");
+        if (searchInput) {
+            const browse = container.querySelector(".species-browse");
+            const results = container.querySelector(".species-search-results");
+            const hint = container.querySelector(".species-search-hint");
+            const announcer = container.querySelector(".species-search-announcer");
+            const pane = searchInput.closest(".tab-pane");
+            let currentMatches = [];
+            // Set once anything is typed (or a query is put back) in this picker; see the keydown.
+            let typedIn = false;
+
+            // Taken once: only the widget built right after the click gets it.
+            const restoredQuery = queryToRestore;
+            queryToRestore = null;
+
+            // The other tabs by their labels, for the no-match hint: " Not an animal? Try the
+            // Person or Vehicle tab."
+            const otherTabs = Object.keys(widgetData)
+                .filter(key => key !== searchTab)
+                .map(key => key.charAt(0).toUpperCase() + key.slice(1).toLowerCase());
+            const otherTabsHint = otherTabs.length > 0
+                ? ` Not an animal? Try the ${otherTabs.join(" or ")} tab.`
+                : "";
+
+            // Where the box's current tag is among the matches, Enter saves it rather than tagging
+            // anything, so typing a name and pressing Enter twice tags and saves. That holds for a
+            // match picked by mouse too: after clicking the second match, Enter must not switch the
+            // tag back to the first.
+            const taggedMatchIndex = () => currentMatches.findIndex(item => item.name === currentClassValue);
+
+            // The hint is shown at once but spoken only once typing pauses. Spoken live, a screen
+            // reader's echo of each letter cut it off, and when the last letter left the text as it
+            // was ("fo" and "fox" both give Gray fox first) nothing changed to be read at all. Emptied
+            // on every keystroke and filled after the pause, it is read every time, once. That also
+            // reads "Tagged as …" after a match is picked, which arrives in a newly built picker.
+            let announceTimer;
+            const setHint = function (text) {
+                hint.textContent = text;
+                announcer.textContent = "";
+                clearTimeout(announceTimer);
+                announceTimer = setTimeout(() => { announcer.textContent = text; }, 500);
+            };
+
+            const showResults = function () {
+                const query = searchInput.value;
+                currentMatches = searchSpecies(widgetData[searchTab], query);
+                const searching = query.trim() !== "";
+                typedIn = typedIn || query !== "";
+
+                // Annotorious places the editor by its height: a tall one is pinned to the top of
+                // the window, a short one sits just above the box. Without this, every keystroke that
+                // changed the number of matches resized the editor and threw the whole thing, the
+                // search field included, a couple of hundred pixels up or down. Holding the tab at
+                // the height it had when the search began keeps the editor still; the matches fill
+                // that space and the empty part stays empty.
+                if (searching && !pane.style.minHeight) {
+                    pane.style.minHeight = `${pane.offsetHeight}px`;
+                } else if (!searching) {
+                    pane.style.minHeight = "";
+                }
+
+                browse.classList.toggle("d-none", searching);
+                results.classList.toggle("d-none", !searching);
+
+                if (!searching) {
+                    results.innerHTML = "";
+                    setHint("");
+                    return;
+                }
+
+                results.innerHTML = currentMatches.map(item => createButton(item, true)).join("");
+
+                // Ring what Enter acts on, the tagged match or else the first: a wrong tag ends up in
+                // the data, and the choice should be visible before the key is pressed. A ring rather
+                // than a border, since Computer Vision suggestions already have a border of their own.
+                const tagged = taggedMatchIndex();
+                const ringed = results.querySelectorAll(".btn-tag")[tagged >= 0 ? tagged : 0];
+                if (ringed) {
+                    ringed.style.boxShadow = "0 0 0 3px rgba(var(--bs-primary-rgb), 0.6)";
+                }
+
+                if (currentMatches.length === 0) {
+                    // Someone typing "car" or "hiker" is in the wrong tab, not misspelling.
+                    setHint(`No animals match “${query.trim()}”.${otherTabsHint}`);
+                } else if (tagged >= 0) {
+                    setHint(`Tagged as ${currentClassValue}. Press Enter to save.`);
+                } else if (currentMatches.length === 1) {
+                    setHint(`Press Enter to tag as ${currentMatches[0].name}.`);
+                } else {
+                    setHint(
+                        `Press Enter to tag as ${currentMatches[0].name} · ${currentMatches.length} matches`);
+                }
+            };
+
+            searchInput.addEventListener("input", showResults);
+
+            // The page binds bare keys on the whole document (keybindings.js): Backspace and Delete
+            // delete the box, Space hides every box, the arrows change image and Enter clicks Ok.
+            // None of that may fire while someone is typing a name, so keys stay in the box. But the
+            // box takes focus whenever the editor opens, so while it is empty those keys go on to the
+            // page as they did before it existed. Backspace and Delete only until something is typed:
+            // after that, one press too many (or holding the key) to clear a word would delete the
+            // box. Shift+Enter still submits the image, and Enter on an empty box still clicks Ok.
+            // Enter with a query clicks the ringed match's button, the same as a mouse click; when
+            // the box's tag is already among the matches it clicks Ok instead, and with no match it
+            // does nothing.
+            const passWhenEmpty = new Set(["Backspace", "Delete", "Space", "ArrowLeft", "ArrowRight"]);
+            // Keys whose keydown went on to the page, so their keyup does too. The keyup is decided
+            // by the keydown, not by the box as it is then: forward-deleting the last letter leaves
+            // the box empty by keyup, and that Delete must not reach Annotorious and delete the box.
+            const passedKeys = new Set();
+
+            searchInput.addEventListener("keydown", function (event) {
+                if (event.key === "Enter" && event.shiftKey) {
+                    return;
+                }
+                const deletes = event.code === "Backspace" || event.code === "Delete";
+                if (searchInput.value === "" && passWhenEmpty.has(event.code) && !(deletes && typedIn)
+                        && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                    passedKeys.add(event.code);
+                    return;
+                }
+                if (event.key === "Escape") {
+                    // A search field clears itself on Escape keydown, which would leave nothing to
+                    // check on keyup and let Annotorious close the editor. Clear it on keyup instead.
+                    if (searchInput.value !== "") {
+                        event.preventDefault();
+                    }
+                    return;
+                }
+                if (event.key === "Enter") {
+                    if (searchInput.value.trim() === "" || taggedMatchIndex() >= 0) {
+                        return;
+                    }
+                    event.preventDefault();
+                    const button = results.querySelector(".btn-tag");
+                    if (button) {
+                        button.click();
+                    }
+                }
+                event.stopPropagation();
+            });
+
+            // Annotorious has its own shortcuts on keyup: Escape closes the editor and Delete deletes
+            // the selected box, so forward-deleting a letter would throw the box away. Keyups stay
+            // in the box too, except Escape on an empty box, which closes the editor as before, and
+            // keys whose keydown went on to the page. With a query, Escape clears it first.
+            searchInput.addEventListener("keyup", function (event) {
+                if (passedKeys.delete(event.code)) {
+                    return;
+                }
+                if (event.key === "Escape") {
+                    if (searchInput.value === "") {
+                        return;
+                    }
+                    searchInput.value = "";
+                    showResults();
+                }
+                event.stopPropagation();
+            });
+
+            // Runs before the container's click listener tags the box and Annotorious rebuilds the
+            // widget. Enter's click on the ringed match comes through here too.
+            results.addEventListener("click", function (event) {
+                if (event.target.classList.contains("btn-tag")) {
+                    queryToRestore = searchInput.value;
+                }
+            });
+
+            // Put the query back once the widget is on the page: the tab's height, which holds the
+            // editor still while searching, can only be measured then. Not tied to a fine pointer
+            // like the focus below, since a tap on a match needs it as much as a click.
+            if (restoredQuery) {
+                setTimeout(() => {
+                    searchInput.value = restoredQuery;
+                    showResults();
+                }, 0);
+            }
+
+            // Ready to type whenever the Animal tab is showing: when a box opens on it, and when
+            // someone switches to it. Only with a mouse or trackpad: on a touch screen focusing would
+            // throw up the keyboard over the image. A box that opens on Person or Vehicle leaves
+            // focus alone, since the field is hidden there.
+            if (window.matchMedia("(pointer: fine)").matches) {
+                const focusSearch = () => searchInput.focus({ preventScroll: true });
+                setTimeout(() => {
+                    if (searchInput.offsetParent !== null) {
+                        focusSearch();
+                    }
+                }, 0);
+                container.querySelector(`#nav-${searchTab}-tab`).addEventListener("shown.bs.tab", focusSearch);
+            }
+        }
 
 
         container.addEventListener('click', function (event) {

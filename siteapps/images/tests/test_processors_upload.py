@@ -406,7 +406,8 @@ class TestSetupDropboxPaths:
         # A readable ordinal was not available, so the name carries a unique suffix instead.
         assert upload.dropbox_folder_name.startswith(f"{base} (")
         assert upload.dropbox_folder_name not in occupied
-        assert not re.fullmatch(r"\(\d+\)", upload.dropbox_folder_name[len(base) + 1 :])
+        # Match its shape rather than "not a number": eight hex characters are sometimes all digits.
+        assert re.fullmatch(r"\([0-9a-f]{8}\)", upload.dropbox_folder_name[len(base) + 1 :])
         upload.save()
 
     @patch('images.processors.upload.create_dropbox_client')

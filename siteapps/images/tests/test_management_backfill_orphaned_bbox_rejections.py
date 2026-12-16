@@ -6,13 +6,18 @@
 """
 Tests for the backfill_orphaned_bbox_rejections management command.
 """
+
+from unittest import mock
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-
+from django.db import OperationalError
 from images.models import Annotator, BoundingBox, Category
 from images.processors.annotation import vote
 from images.views.annotation import calculateCategoryAnnotationFlags
+
+from siteapps.conftest_factories import ImageFactory
 
 User = get_user_model()
 
@@ -25,7 +30,9 @@ def creator(user):
 
 @pytest.mark.django_db
 class TestBackfillOrphanedBboxRejections:
-    def _make_stuck_image(self, image, creator):
+    COMMAND_MODULE = "images.management.commands.backfill_orphaned_bbox_rejections"
+
+    def _make_stuck_image(self, image, creator, prefix=""):
         """
         Reproduce the pre-fix bug directly: reject a bbox (M2M only, the way
         the old handle_bbox_deletions() behaved) without ever voting on its
@@ -36,7 +43,7 @@ class TestBackfillOrphanedBboxRejections:
 
         good_bbox = BoundingBox.objects.create(image=image, x=0.1, y=0.1, w=0.3, h=0.3, created_by=creator)
         good_category = Category.objects.create(bounding_box=good_bbox, name="vehicle", created_by=creator)
-        accepter_user = User.objects.create_user(email="accepter@test.com", password="pass")
+        accepter_user = User.objects.create_user(email=f"{prefix}accepter@test.com", password="pass")
         accepter, _ = Annotator.objects.get_or_create(type="human", human=accepter_user)
         vote(good_category, accepter, accept=True)
 
@@ -44,7 +51,7 @@ class TestBackfillOrphanedBboxRejections:
         bad_category = Category.objects.create(bounding_box=bad_bbox, name="vehicle", created_by=creator)
 
         for i in range(3):
-            rejecter_user = User.objects.create_user(email=f"rejecter{i}@test.com", password="pass")
+            rejecter_user = User.objects.create_user(email=f"{prefix}rejecter{i}@test.com", password="pass")
             rejecter, _ = Annotator.objects.get_or_create(type="human", human=rejecter_user)
             vote(bad_bbox, rejecter, accept=False)  # bbox-only vote, mirrors pre-fix behavior
 
@@ -142,3 +149,65 @@ class TestBackfillOrphanedBboxRejections:
 
         category.refresh_from_db()
         assert category.rejected_by.count() == 0
+
+    def test_interrupted_image_is_rolled_back_and_fixed_on_rerun(self, image, creator):
+        """
+        A connection dropped after the reject votes were cast but before the flags were
+        recalculated used to leave the votes committed and the flags stale. A re-run then
+        skipped the image because its children no longer looked orphaned, so it stayed
+        stale for good (seen 9 times in the Dec 2026 Bhutan run). Votes and flags now
+        commit together.
+        """
+        bad_bbox, bad_category = self._make_stuck_image(image, creator)
+
+        with (
+            mock.patch(
+                f"{self.COMMAND_MODULE}.calculateSpeciesAnnotationFlags",
+                side_effect=OperationalError("server closed the connection unexpectedly"),
+            ),
+            pytest.raises(OperationalError),
+        ):
+            call_command("backfill_orphaned_bbox_rejections", "--image-id", str(image.id))
+
+        bad_category.refresh_from_db()
+        image.refresh_from_db()
+        assert bad_category.rejected_by.count() == 0  # rolled back with the failed flag update
+        assert image.category_pipeline_complete is False
+
+        call_command("backfill_orphaned_bbox_rejections", "--image-id", str(image.id))
+
+        bad_category.refresh_from_db()
+        image.refresh_from_db()
+        assert bad_category.rejected_by.count() == 3
+        assert bad_category.validity == "INVALID"
+        assert image.category_pipeline_complete is True
+
+    def test_limit_stops_after_that_many_fixed_images(self, image, creator):
+        second_image = ImageFactory()
+        self._make_stuck_image(image, creator, prefix="a-")
+        self._make_stuck_image(second_image, creator, prefix="b-")
+
+        call_command("backfill_orphaned_bbox_rejections", "--limit", "1")
+
+        fixed = [
+            Category.objects.filter(bounding_box__image=img, rejected_by__isnull=False).exists()
+            for img in (image, second_image)
+        ]
+        assert sorted(fixed) == [False, True]
+
+        call_command("backfill_orphaned_bbox_rejections")  # the rest on a later run
+        assert all(
+            Category.objects.filter(bounding_box__image=img, rejected_by__isnull=False).exists()
+            for img in (image, second_image)
+        )
+
+    def test_throttle_pauses_after_each_batch_but_not_on_dry_run(self, image, creator):
+        self._make_stuck_image(image, creator)
+
+        with mock.patch(f"{self.COMMAND_MODULE}.time.sleep") as sleep:
+            call_command("backfill_orphaned_bbox_rejections", "--dry-run", "--throttle", "1.0")
+            sleep.assert_not_called()
+
+            call_command("backfill_orphaned_bbox_rejections", "--throttle", "1.0")
+            sleep.assert_called_once()
+            assert sleep.call_args.args[0] >= 0

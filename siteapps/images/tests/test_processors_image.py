@@ -340,6 +340,26 @@ class TestAddThumbnailExtended:
         # Image should not have thumbnail path
         assert not image.thumbnail_gcloud_path
 
+    def test_add_thumbnail_saves_to_local_media_without_gcloud(self, image, settings, tmp_path):
+        """Thumbnails land in MEDIA_ROOT with local storage settings; no GCS bucket or credentials."""
+        from images.processors.image import add_thumbnail
+
+        settings.DEFAULT_FILE_STORAGE = "django.core.files.storage.FileSystemStorage"
+        settings.MEDIA_ROOT = str(tmp_path)
+        image.dropbox_content_hash = "localhash"
+        image.save()
+
+        mock_dbx = MagicMock()
+        mock_response = MagicMock()
+        mock_response.content = b"fake_image_data"
+        mock_dbx.files_get_thumbnail_v2.return_value = (MagicMock(), mock_response)
+
+        add_thumbnail(image, dbx=mock_dbx)
+
+        image.refresh_from_db()
+        assert image.thumbnail_gcloud_path == "thumbnails/1024/localhash.jpg"
+        assert (tmp_path / "thumbnails" / "1024" / "localhash.jpg").read_bytes() == b"fake_image_data"
+
 
 @pytest.mark.django_db
 class TestAddBoundingBoxes:

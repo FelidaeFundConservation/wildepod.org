@@ -12,19 +12,20 @@ import google.auth.transport.requests
 import google.oauth2.id_token
 import requests
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db.models import F, Q
 from images.models import Annotator, Bot, BoundingBox, Category, Image
 from images.processors.annotation import auto_approve_single_human
 from images.utils.dropbox_client import create_dropbox_client
-from my_utils.storages import MediaRootGoogleCloudStorage
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 
 # Dropbox client is now created on-demand via create_dropbox_client() function
 # imported from processors module
 
-# Create a storage object instance
-storage = MediaRootGoogleCloudStorage()
+# Thumbnails go to whatever DEFAULT_FILE_STORAGE the settings pick: the GCS bucket in the
+# cloud (MediaRootGoogleCloudStorage), the local media/ folder for config.settings.local.
+storage = default_storage
 
 # Retry strategy for calling megadetector cloud function
 md_retry_strategy = Retry(
@@ -54,7 +55,7 @@ def has_bbox_above_confidence_threshold(image):
 # Function to save the thumbnails of the image
 # This function is run for every valid image uploaded into dropbox
 def add_thumbnail(image: Image, dbx=None):
-    """Function to retrieve thumbnails from dropbox and save it into google buckets for serving
+    """Function to retrieve thumbnails from dropbox and save it into media storage for serving
 
     Returns the full storage url
     """
@@ -84,13 +85,13 @@ def add_thumbnail(image: Image, dbx=None):
     target_path = f"thumbnails/1024/{image.dropbox_content_hash}.jpg"
     try:
         gcloud_path = storage.save(target_path, img_bytes)
-        logging.info("Successfully saved thumbnail to google cloud storage.")
+        logging.info("Successfully saved thumbnail to media storage.")
         image.thumbnail_gcloud_path = gcloud_path
         # Save the image
         image.save()
         logging.info("Successfully saved image object to database.")
     except Exception as e:
-        logging.error(f"Error saving thumbnail to google cloud storage: {e}")
+        logging.error(f"Error saving thumbnail to media storage: {e}")
         return
 
 
@@ -121,7 +122,9 @@ def run_model_inference(image: Image, species: bool = False):
     else:
         logging.info("Megadetector annotator object already exists. Successfully retrieved.")
 
-    image_url = f"""https://storage.googleapis.com/{settings.GS_BUCKET_NAME}/media/{image.thumbnail_gcloud_path}"""
+    # MEDIA_URL is the public bucket URL in the cloud, so this is the same URL the detector always
+    # received. Locally it is a relative /media/ path, which the cloud detector cannot fetch.
+    image_url = f"{settings.MEDIA_URL}{image.thumbnail_gcloud_path}"
 
     # TODO: Gate cloud run behind auth & enable this over ungated calls
     # This is to prevent abuse of the API. Right now, the url obfuscation provides some protection

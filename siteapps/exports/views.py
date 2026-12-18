@@ -26,6 +26,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
 from explore.models import Snapshot
 from images.models import Image, Upload
+from images.utils.dropbox_links import dropbox_file_web_url
 from locations.models import CameraStation, MacroSite
 from users.models import User
 
@@ -207,7 +208,7 @@ def write_row(
         image.dropbox_content_hash,
         image.dropbox_file_name,
         f"""https://storage.googleapis.com/{settings.GS_BUCKET_NAME}/media/{image.thumbnail_gcloud_path}""",
-        f"""{settings.DROPBOX_URL_PREFIX}/{image.dropbox_file_path}""",
+        image.dropbox_web_url,
         image.trigger_timestamp,
         image.latitude,
         image.longitude,
@@ -304,6 +305,10 @@ def portal_export(macrosite_param=None, station_id_param=None, start_date_param=
         return results
 
 
+# Position of dropbox_file_path in export_images.sql's rows, written out as dropbox_link.
+SQL_EXPORT_DROPBOX_LINK_COLUMN = 4
+
+
 def export_image_data_sql(archive_file, images):
     """Function to export image data to a csv file"""
     with StringIO() as csv_file:
@@ -339,7 +344,10 @@ def export_image_data_sql(archive_file, images):
         )
 
         for image in images:
-            csv_writer.writerow(image)
+            # The query returns the file's path; the column promises something to click.
+            row = list(image)
+            row[SQL_EXPORT_DROPBOX_LINK_COLUMN] = dropbox_file_web_url(row[SQL_EXPORT_DROPBOX_LINK_COLUMN])
+            csv_writer.writerow(row)
 
         logging.info("Finished creating a csv file for images")
         archive_file.writestr("images.tsv", csv_file.getvalue())

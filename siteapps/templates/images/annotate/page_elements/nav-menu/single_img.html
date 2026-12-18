@@ -26,7 +26,7 @@
     <p class="p-1 mt-1 mb-0 d-flex flex-wrap justify-content-center gap-2">
         <a href="{% url 'images:view_upload' image.upload.id %}"
            class="btn btn-outline-secondary btn-sm">Back to Upload</a>
-        <a href="{{ dropbox_prefix }}{{ object.dropbox_file_path }}"
+        <a href="{{ image.dropbox_web_url }}"
            target="_blank"
            rel="noopener"
            class="btn btn-outline-secondary btn-sm">

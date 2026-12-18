@@ -439,6 +439,22 @@ class TestExportImageDataSql:
         assert "image_id" in tsv_content
         assert "img1" in tsv_content
 
+    def test_dropbox_link_opens_the_image(self, settings):
+        """The query's file path comes out as a link that previews the file in Dropbox.
+
+        export_images.sql is PostgreSQL-only and the tests run on SQLite, so the row stands in
+        for one it returns: dropbox_file_path fifth, with its original casing.
+        """
+        settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/Team/Apps/app"
+        row = ("img1", "hash1", "RCNX0001.JPG", "thumb1", "/Card 1/Folder A/RCNX0001.JPG") + ("x",) * 20
+        mock_archive = Mock()
+
+        export_image_data_sql(mock_archive, [row])
+
+        header, written = mock_archive.writestr.call_args[0][1].splitlines()[:2]
+        link = written.split("\t")[header.split("\t").index("dropbox_link")]
+        assert link == "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG"
+
 
 # Test create_snapshot_sql Function
 # ------------------------------------------------------------------------------

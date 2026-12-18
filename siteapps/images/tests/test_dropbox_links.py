@@ -1,0 +1,81 @@
+# Copyright (c) 2026 Felidae Conservation Fund info@felidaefund.org
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+"""The Dropbox buttons must open the image itself, not a folder Dropbox cannot find."""
+
+from html import escape
+from unittest.mock import patch
+
+import pytest
+from conftest_factories import ImageFactory
+from django.urls import reverse
+from images.utils.dropbox_links import dropbox_file_web_url
+from PIL import Image as PILImage
+
+PREFIX = "https://www.dropbox.com/work/Bhutan%20Wildepod/Apps/wildepod_bhutan"
+
+# A real Bhutan path: spaces, parentheses and a subfolder from the camera card.
+DISPLAY_PATH = (
+    "/2025-10-24 - jigme singye wangchuck national park - jswnp-fm-014/" "JSWNP_FM_014 A (Phungzor)/RCNX1953.JPG"
+)
+EXPECTED_URL = (
+    PREFIX + "/2025-10-24%20-%20jigme%20singye%20wangchuck%20national%20park%20-%20jswnp-fm-014/"
+    "JSWNP_FM_014%20A%20%28Phungzor%29?preview=RCNX1953.JPG"
+)
+
+
+class TestDropboxFileWebUrl:
+    def test_opens_the_folder_and_previews_the_file(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        assert dropbox_file_web_url(DISPLAY_PATH) == EXPECTED_URL
+
+    def test_file_at_the_app_root(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        assert dropbox_file_web_url("/IMG_0001.JPG") == PREFIX + "?preview=IMG_0001.JPG"
+
+    def test_characters_that_would_end_the_url_early_are_escaped(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        url = dropbox_file_web_url("/card #2/a&b?.jpg")
+        assert url == PREFIX + "/card%20%232?preview=a%26b%3F.jpg"
+
+    def test_trailing_slash_on_the_prefix_is_not_doubled(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX + "/"
+        assert dropbox_file_web_url(DISPLAY_PATH) == EXPECTED_URL
+
+
+@pytest.mark.django_db
+class TestImageDropboxWebUrl:
+    def test_uses_original_casing(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        image = ImageFactory(dropbox_file_path=DISPLAY_PATH.lower(), dropbox_file_path_display=DISPLAY_PATH)
+        assert image.dropbox_web_url == EXPECTED_URL
+
+    def test_falls_back_to_the_lowercase_path(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        image = ImageFactory(dropbox_file_path="/a/b.jpg", dropbox_file_path_display="")
+        assert image.dropbox_web_url == PREFIX + "/a?preview=b.jpg"
+
+
+@pytest.mark.django_db
+class TestDropboxButtons:
+    @patch("images.views.annotation.get_pil_image")
+    def test_annotate_page_button(self, mock_get_pil, settings, authenticated_client):
+        mock_get_pil.return_value = PILImage.new("RGB", (100, 100), color=(128, 128, 128))
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        image = ImageFactory(dropbox_file_path=DISPLAY_PATH.lower(), dropbox_file_path_display=DISPLAY_PATH)
+
+        response = authenticated_client.get(reverse("images:image", args=[image.id]))
+
+        assert response.status_code == 200
+        assert f'href="{escape(EXPECTED_URL)}"' in response.content.decode()
+
+    def test_upload_page_view_original_button(self, settings, staff_client):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        image = ImageFactory(dropbox_file_path=DISPLAY_PATH.lower(), dropbox_file_path_display=DISPLAY_PATH)
+
+        response = staff_client.get(reverse("images:view_upload", args=[image.upload.id]))
+
+        assert response.status_code == 200
+        assert f'href="{escape(EXPECTED_URL)}"' in response.content.decode()

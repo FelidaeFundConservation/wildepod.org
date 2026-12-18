@@ -76,7 +76,6 @@ class ExplorePopularImagesView(LoginRequiredMixin, ListView):
             # Generate elided page range
             context["page_range"] = self.get_elided_page_range(paged_images)
         
-        context["dropbox_prefix"] = settings.DROPBOX_URL_PREFIX
         context["per_page"] = per_page
         
         # Get all active species for the filter dropdown

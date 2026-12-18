@@ -177,7 +177,7 @@
                         <a href="{% url 'images:image' image.id %}">
                             <button type="button" class="btn btn-light">View/Edit</button>
                         </a>
-                        <a href="{{ dropbox_prefix }}{{ object.dropbox_file_path }}"
+                        <a href="{{ image.dropbox_web_url }}"
                            target="_blank">
                             <button type="button" class="btn btn-light">View Original</button>
                         </a>

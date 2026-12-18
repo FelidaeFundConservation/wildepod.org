@@ -10,6 +10,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Count, Q
 from django.utils import timezone
+from images.utils.dropbox_links import dropbox_file_web_url
 from locations.models import CameraStation
 from model_utils.models import TimeStampedModel
 from simple_history.models import HistoricalRecords
@@ -194,6 +195,11 @@ class Image(TimeStampedModel):
 
     def __str__(self):
         return self.dropbox_file_name
+
+    @property
+    def dropbox_web_url(self):
+        """The file's page on dropbox.com, under its original casing where we have it."""
+        return dropbox_file_web_url(self.dropbox_file_path_display or self.dropbox_file_path)
 
     def flag_for_staff_review(self, source, pipelines=None, save=True):
         """Flags this image for staff review, recording where the flag came from.

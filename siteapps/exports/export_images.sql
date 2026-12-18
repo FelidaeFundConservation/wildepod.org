@@ -129,7 +129,8 @@ images AS (
         image.dropbox_content_hash,
         image.dropbox_file_name,
         image.thumbnail_gcloud_path,
-        image.dropbox_file_path,
+        -- Original casing, as the dropbox_link column links to it and Dropbox shows it.
+        COALESCE(NULLIF(image.dropbox_file_path_display, ''), image.dropbox_file_path) AS dropbox_file_path,
         image.trigger_timestamp,
         image.latitude,
         image.longitude,

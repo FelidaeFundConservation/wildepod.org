@@ -45,7 +45,6 @@ class ImageDetailView(LoginRequiredMixin, DetailView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         img_obj = self.get_object()
-        context["dropbox_prefix"] = settings.DROPBOX_URL_PREFIX
         context["social_media_worthy"] = img_obj.social_media_worthy
         context["staff_review_needed"] = img_obj.staff_review_needed
 

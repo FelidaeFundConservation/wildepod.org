@@ -26,6 +26,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.generic import View
 from explore.models import Snapshot
 from images.models import Image, Upload
+from images.utils.dropbox_links import dropbox_file_web_url, dropbox_folder_web_url
 from locations.models import CameraStation, MacroSite
 from users.models import User
 
@@ -207,7 +208,7 @@ def write_row(
         image.dropbox_content_hash,
         image.dropbox_file_name,
         f"""https://storage.googleapis.com/{settings.GS_BUCKET_NAME}/media/{image.thumbnail_gcloud_path}""",
-        f"""{settings.DROPBOX_URL_PREFIX}/{image.dropbox_file_path}""",
+        image.dropbox_web_url,
         image.trigger_timestamp,
         image.latitude,
         image.longitude,
@@ -217,7 +218,7 @@ def write_row(
         image.upload.camera_station.micro_site.macro_site,
         image.upload.date_retrieved,
         image.upload.volunteer,
-        f"""{settings.DROPBOX_URL_PREFIX}/{image.upload.dropbox_folder_path}""",
+        dropbox_folder_web_url(image.upload.dropbox_folder_path),
         image.social_media_worthy,
         len(image.bbox_checked_by.all()),
         len(valid_or_uncertain_bounding_boxes),
@@ -304,6 +305,30 @@ def portal_export(macrosite_param=None, station_id_param=None, start_date_param=
         return results
 
 
+# Columns of export_images.sql that hold a Dropbox path, written out as a link to open it
+# (the dropbox_link and upload_folder columns of images.tsv).
+SQL_EXPORT_DROPBOX_LINKS = {
+    "dropbox_file_path": dropbox_file_web_url,
+    "dropbox_folder_path": dropbox_folder_web_url,
+}
+
+
+def with_dropbox_links(columns, rows):
+    """The rows with each Dropbox path replaced by its link, finding the paths by column name.
+
+    A missing column raises ValueError, failing the export: better than a link quietly built from
+    whichever column moved into the path's place.
+    """
+    to_link = [(columns.index(name), link) for name, link in SQL_EXPORT_DROPBOX_LINKS.items()]
+    linked = []
+    for row in rows:
+        row = list(row)
+        for index, link in to_link:
+            row[index] = link(row[index])
+        linked.append(row)
+    return linked
+
+
 def export_image_data_sql(archive_file, images):
     """Function to export image data to a csv file"""
     with StringIO() as csv_file:
@@ -372,7 +397,8 @@ def execute_export_query_sql(macrosite_param=None, station_id_param=None, start_
 
         logging.info(f"Executing SQL query: {sql_query} with params: {params}")
         cursor.execute(sql_query, params)
-        return cursor.fetchall()
+        columns = [column[0] for column in cursor.description]
+        return with_dropbox_links(columns, cursor.fetchall())
 
 
 def create_snapshot_sql(data):

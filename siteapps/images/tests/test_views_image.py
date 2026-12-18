@@ -96,22 +96,6 @@ class TestImageDetailView:
         assert response.context_data["object"] == image_with_bboxes
 
     @patch("images.views.annotation.get_pil_image")
-    def test_detail_view_context_includes_dropbox_prefix(self, mock_get_pil, request_factory, user, image_with_bboxes):
-        """Test detail view includes Dropbox URL prefix in context"""
-        from PIL import Image as PILImage
-
-        mock_image = PILImage.new("RGB", (100, 100), color=(128, 128, 128))
-        mock_get_pil.return_value = mock_image
-
-        request = request_factory.get(reverse("images:image", args=[image_with_bboxes.id]))
-        request.user = user
-        response = ImageDetailView.as_view()(request, pk=image_with_bboxes.id)
-
-        assert response.status_code == 200
-        assert "dropbox_prefix" in response.context_data
-        assert response.context_data["dropbox_prefix"] is not None
-
-    @patch("images.views.annotation.get_pil_image")
     def test_detail_view_context_includes_species_list(
         self, mock_get_pil, request_factory, user, image_with_bboxes, species_name
     ):

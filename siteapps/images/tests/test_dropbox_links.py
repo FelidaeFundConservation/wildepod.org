@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 from conftest_factories import ImageFactory
 from django.urls import reverse
-from images.utils.dropbox_links import dropbox_file_web_url
+from images.utils.dropbox_links import dropbox_file_web_url, dropbox_folder_web_url
 from PIL import Image as PILImage
 
 PREFIX = "https://www.dropbox.com/work/Bhutan%20Wildepod/Apps/wildepod_bhutan"
@@ -43,6 +43,17 @@ class TestDropboxFileWebUrl:
     def test_trailing_slash_on_the_prefix_is_not_doubled(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX + "/"
         assert dropbox_file_web_url(DISPLAY_PATH) == EXPECTED_URL
+
+
+class TestDropboxFolderWebUrl:
+    def test_folder_link_is_encoded_with_one_slash(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX + "/"
+        url = dropbox_folder_web_url("/2025-10-24 - jswnp (a)")
+        assert url == PREFIX + "/2025-10-24%20-%20jswnp%20%28a%29"
+
+    def test_folder_path_without_a_leading_slash(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        assert dropbox_folder_web_url("seed/CAM001") == PREFIX + "/seed/CAM001"
 
 
 @pytest.mark.django_db

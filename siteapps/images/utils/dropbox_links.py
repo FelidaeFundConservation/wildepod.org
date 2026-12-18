@@ -21,3 +21,9 @@ def dropbox_file_web_url(file_path):
     folder, _, name = file_path.rpartition("/")
     prefix = settings.DROPBOX_URL_PREFIX.rstrip("/")
     return f"{prefix}{quote(folder)}?preview={quote(name, safe='')}"
+
+
+def dropbox_folder_web_url(folder_path):
+    """The dropbox.com page for a folder, such as an upload's, for someone signed in to the team account."""
+    prefix = settings.DROPBOX_URL_PREFIX.rstrip("/")
+    return f"{prefix}{quote('/' + folder_path.lstrip('/'))}"

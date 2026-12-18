@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, Mock, PropertyMock, call, patch
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
@@ -347,6 +348,10 @@ class TestPortalExport:
 
 # Test execute_export_query_sql Function
 # ------------------------------------------------------------------------------
+# cursor.description for a mocked export query: the two Dropbox paths and one other column.
+EXPORT_COLUMNS = [("image_id",), ("dropbox_file_path",), ("dropbox_folder_path",)]
+
+
 @pytest.mark.django_db
 class TestExecuteExportQuerySql:
     @patch("exports.views.connection")
@@ -358,7 +363,8 @@ class TestExecuteExportQuerySql:
         mock_open_text.return_value.__enter__.return_value = mock_file
 
         mock_cursor = Mock()
-        mock_cursor.fetchall.return_value = [("result1",)]
+        mock_cursor.description = EXPORT_COLUMNS
+        mock_cursor.fetchall.return_value = [("img1", "/folder/a.jpg", "/folder")]
         mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
 
         execute_export_query_sql(macrosite_param="Test Site", start_date_param="2024-01-01")
@@ -377,6 +383,7 @@ class TestExecuteExportQuerySql:
         mock_open_text.return_value.__enter__.return_value = mock_file
 
         mock_cursor = Mock()
+        mock_cursor.description = EXPORT_COLUMNS
         mock_cursor.fetchall.return_value = []
         mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
 
@@ -386,6 +393,64 @@ class TestExecuteExportQuerySql:
         assert mock_cursor.execute.called
         executed_sql = mock_cursor.execute.call_args[0][0]
         assert "WHERE" not in executed_sql
+
+    @patch("exports.views.connection")
+    @patch("exports.views.importlib.resources.open_text")
+    def test_dropbox_paths_become_links_wherever_the_columns_are(self, mock_open_text, mock_connection, settings):
+        """Paths are found by column name, so reordering the query cannot link the wrong column."""
+        settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/Team/Apps/app"
+        mock_open_text.return_value.__enter__.return_value = StringIO("SELECT * FROM images")
+        mock_cursor = Mock()
+        mock_cursor.description = [("dropbox_folder_path",), ("thumbnail_gcloud_path",), ("dropbox_file_path",)]
+        mock_cursor.fetchall.return_value = [("/Card 1", "thumbs/a.jpg", "/Card 1/Folder A/RCNX0001.JPG")]
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        rows = execute_export_query_sql()
+
+        assert rows == [
+            [
+                "https://www.dropbox.com/work/Team/Apps/app/Card%201",
+                "thumbs/a.jpg",
+                "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG",
+            ]
+        ]
+
+    @patch("exports.views.connection")
+    @patch("exports.views.importlib.resources.open_text")
+    def test_export_fails_if_a_path_column_goes_missing(self, mock_open_text, mock_connection):
+        """A renamed path column fails the export rather than writing links from the wrong column."""
+        mock_open_text.return_value.__enter__.return_value = StringIO("SELECT * FROM images")
+        mock_cursor = Mock()
+        mock_cursor.description = [("image_id",), ("file_path",), ("dropbox_folder_path",)]
+        mock_cursor.fetchall.return_value = [("img1", "/folder/a.jpg", "/folder")]
+        mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+        with pytest.raises(ValueError):
+            execute_export_query_sql()
+
+    def test_real_query_links_the_image_and_its_upload(self, settings, image_with_data):
+        """Runs export_images.sql itself, which only PostgreSQL can, through to images.tsv."""
+        if connection.vendor != "postgresql":
+            pytest.skip("export_images.sql is PostgreSQL-only and these tests are running on " + connection.vendor)
+        from conftest_factories import BoundingBoxFactory
+
+        settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/Team/Apps/app"
+        image_with_data.dropbox_file_path = "/card 1/folder a/rcnx0001.jpg"
+        image_with_data.dropbox_file_path_display = "/Card 1/Folder A/RCNX0001.JPG"
+        image_with_data.save()
+        image_with_data.upload.dropbox_folder_path = "/card 1"
+        image_with_data.upload.save()
+        BoundingBoxFactory(image=image_with_data, validity="VALID")
+        mock_archive = Mock()
+
+        export_image_data_sql(mock_archive, execute_export_query_sql())
+
+        header, row = (line.split("\t") for line in mock_archive.writestr.call_args[0][1].splitlines()[:2])
+        written = dict(zip(header, row))
+        assert written["dropbox_link"] == (
+            "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG"
+        )
+        assert written["upload_folder"] == "https://www.dropbox.com/work/Team/Apps/app/card%201"
 
 
 # Test export_image_data_sql Function
@@ -438,22 +503,6 @@ class TestExportImageDataSql:
         tsv_content = call_args[0][1]
         assert "image_id" in tsv_content
         assert "img1" in tsv_content
-
-    def test_dropbox_link_opens_the_image(self, settings):
-        """The query's file path comes out as a link that previews the file in Dropbox.
-
-        export_images.sql is PostgreSQL-only and the tests run on SQLite, so the row stands in
-        for one it returns: dropbox_file_path fifth, with its original casing.
-        """
-        settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/Team/Apps/app"
-        row = ("img1", "hash1", "RCNX0001.JPG", "thumb1", "/Card 1/Folder A/RCNX0001.JPG") + ("x",) * 20
-        mock_archive = Mock()
-
-        export_image_data_sql(mock_archive, [row])
-
-        header, written = mock_archive.writestr.call_args[0][1].splitlines()[:2]
-        link = written.split("\t")[header.split("\t").index("dropbox_link")]
-        assert link == "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG"
 
 
 # Test create_snapshot_sql Function

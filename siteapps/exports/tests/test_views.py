@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock, PropertyMock, call, patch
 import pytest
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
-from django.db import connection
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
@@ -429,9 +428,7 @@ class TestExecuteExportQuerySql:
             execute_export_query_sql()
 
     def test_real_query_links_the_image_and_its_upload(self, settings, image_with_data):
-        """Runs export_images.sql itself, which only PostgreSQL can, through to images.tsv."""
-        if connection.vendor != "postgresql":
-            pytest.skip("export_images.sql is PostgreSQL-only and these tests are running on " + connection.vendor)
+        """Runs export_images.sql itself through to images.tsv."""
         from conftest_factories import BoundingBoxFactory
 
         settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/Team/Apps/app"
@@ -451,6 +448,37 @@ class TestExecuteExportQuerySql:
             "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG"
         )
         assert written["upload_folder"] == "https://www.dropbox.com/work/Team/Apps/app/card%201"
+
+    def test_export_query_runs_on_this_database_and_picks_top_voted(self, image_with_data, staff_user, species_name):
+        """The real SQL runs (SQLite in tests and locally, Postgres in the cloud) and keeps the
+        highest-voted category and species per bounding box."""
+        volunteers = [
+            User.objects.create_user(email=f"voter{i}@example.com", password="x", name=f"Voter {i}") for i in range(3)
+        ]
+        voter_annotators = [Annotator.objects.create(type="human", human=v) for v in volunteers]
+        staff_annotator = Annotator.objects.create(type="human", human=staff_user)
+
+        bbox = BoundingBox.objects.create(
+            image=image_with_data, x=0.1, y=0.1, w=0.2, h=0.2, created_by=voter_annotators[0], validity="VALID"
+        )
+        # "animal": 1 created + 2 accepted = 3 votes; "blank": 1 created = 1 vote
+        animal = Category.objects.create(bounding_box=bbox, name="animal", created_by=voter_annotators[0])
+        animal.accepted_by.add(voter_annotators[1], voter_annotators[2])
+        Category.objects.create(bounding_box=bbox, name="blank", created_by=voter_annotators[1])
+        # Staff-created deer = 5 votes; the other species = 1 created - 1 rejected = 0 votes
+        Species.objects.create(bounding_box=bbox, name=species_name, created_by=staff_annotator)
+        bobcat = SpeciesName.objects.create(name="Bobcat", scientific_name="Lynx rufus")
+        loser = Species.objects.create(bounding_box=bbox, name=bobcat, created_by=voter_annotators[2])
+        loser.rejected_by.add(voter_annotators[0])
+
+        rows = execute_export_query_sql()
+
+        assert len(rows) == 1
+        row = rows[0]
+        assert str(row[0]).replace("-", "") == str(image_with_data.id).replace("-", "")
+        assert row[20] == "animal"  # category name
+        assert row[24] == "White-tailed Deer"  # species name
+        assert (row[22], row[23]) == (1, 0)  # valid_species, uncertain_species
 
 
 # Test export_image_data_sql Function
@@ -546,6 +574,16 @@ class TestCreateSnapshotSql:
         # Snapshot should be marked as failed
         snapshot = Snapshot.objects.filter(volunteer=user).first()
         assert snapshot is not None
+        assert snapshot.status == "failed"
+
+    @patch("exports.views.execute_export_query_sql")
+    def test_create_snapshot_sql_query_error_marks_failed(self, mock_execute, user):
+        """A failing export query marks the snapshot failed rather than leaving it pending forever."""
+        mock_execute.side_effect = Exception('near "ON": syntax error')
+
+        create_snapshot_sql({"user": user.pk})
+
+        snapshot = Snapshot.objects.get(volunteer=user)
         assert snapshot.status == "failed"
 
 

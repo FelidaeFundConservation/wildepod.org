@@ -207,7 +207,7 @@ def write_row(
         image.id,
         image.dropbox_content_hash,
         image.dropbox_file_name,
-        f"""https://storage.googleapis.com/{settings.GS_BUCKET_NAME}/media/{image.thumbnail_gcloud_path}""",
+        f"{settings.MEDIA_URL}{image.thumbnail_gcloud_path}",
         image.dropbox_web_url,
         image.trigger_timestamp,
         image.latitude,
@@ -441,11 +441,12 @@ def create_snapshot_sql(data):
     if end_date is not None:
         end_date += " 00:00:00-08:00"
 
-    images = execute_export_query_sql(
-        macrosite_param=macrosites_str, start_date_param=start_date, end_date_param=end_date
-    )
-
     try:
+        # Inside the try so a failing query marks the snapshot failed instead of leaving it pending
+        images = execute_export_query_sql(
+            macrosite_param=macrosites_str, start_date_param=start_date, end_date_param=end_date
+        )
+
         # Create an archive file to house all the csvs
         zipped_file = BytesIO()
         with zipfile.ZipFile(zipped_file, "w") as archive_file:

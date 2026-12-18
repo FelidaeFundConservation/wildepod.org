@@ -11,10 +11,12 @@ import uuid
 from datetime import timedelta
 from io import BytesIO
 from itertools import islice
+from urllib.parse import urlparse
 
 import dropbox
 import requests
 from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db.models import Q
 from images.models import Image, Upload
 from images.utils.dropbox_client import create_dropbox_client
@@ -227,6 +229,12 @@ def clone_data_sheet(file, sheet_name, dropbox_folder_name, dbx=None):
 
 def check_image_valid(image):
     image_file_path = f"{settings.MEDIA_URL}{image.thumbnail_gcloud_path}"
+
+    if not urlparse(image_file_path).scheme:
+        # Locally MEDIA_URL is a relative path ("/media/") that requests cannot fetch; read the
+        # thumbnail from media storage instead. In the cloud it is the public bucket URL.
+        return _check_stored_thumbnail_valid(image)
+
     response = requests.get(image_file_path)
 
     if response.status_code == 200:
@@ -240,6 +248,19 @@ def check_image_valid(image):
     else:
         logging.info(f"Couldn't retrieve image {image_file_path} - {response.status_code} {response.reason}.")
         return None
+
+
+def _check_stored_thumbnail_valid(image):
+    try:
+        with default_storage.open(image.thumbnail_gcloud_path) as thumbnail:
+            PILImage.open(thumbnail).convert("RGB")
+        return True
+    except FileNotFoundError:
+        logging.info(f"Couldn't retrieve image {image.thumbnail_gcloud_path} from media storage.")
+        return None
+    except UnidentifiedImageError:
+        logging.info(f"Couldn't open image {image.thumbnail_gcloud_path}. Staged for deletion.")
+        return False
 
 
 def precompute_context_images(upload):
@@ -339,6 +360,11 @@ def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, prer
     if isinstance(entry, dropbox.files.FileMetadata):
         # Retrieve their metadata along with media info
         response = get_metadata_with_retry(preretrieved_metadata, entry)
+
+        # Dropbox gives media info only for photos and videos. Anything else, such as the data
+        # sheet saved into the folder, needs no processing.
+        if response.media_info is None:
+            return processed
 
         # Get media info
         media_info = response.media_info.get_metadata()

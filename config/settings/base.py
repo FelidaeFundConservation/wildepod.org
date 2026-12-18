@@ -335,6 +335,12 @@ SPECIES_DETECTOR_URL = env("SPECIES_DETECTOR_URL", default=None)
 MODEL_STORAGE_BUCKET = env("GS_MODELS_BUCKET_NAME", default=None)
 MIN_MEGADETECTOR_CONFIDENCE = 0.25
 
+# Where uploaded images come from, and what runs the detection models. Deployed environments always
+# use Dropbox and the Cloud Run models; only config.settings.local reads these from the environment,
+# so "local_folder" and "fake" cannot be switched on in the cloud by a stray variable.
+UPLOAD_SOURCE = "dropbox"
+DETECTOR_BACKEND = "cloud"
+
 # Confidence cutoff for auto-approving images with a single high-confidence human bounding box.
 # Qualifying images are completed automatically and never served to annotators.
 SINGLE_HUMAN_AUTO_APPROVE_CONFIDENCE = 0.85

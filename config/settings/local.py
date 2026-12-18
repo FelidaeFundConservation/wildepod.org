@@ -6,6 +6,8 @@
 """Local env to do something quick, dirty and destructive. Uses a sqlite db to play around
 """
 
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa
 
 # HOSTS CONFIG
@@ -103,6 +105,24 @@ DROPBOX_APP_KEY = env("DROPBOX_APP_KEY_STAGING", default=None)
 DROPBOX_APP_SECRET = env("DROPBOX_APP_SECRET_STAGING", default=None)
 DROPBOX_REFRESH_TOKEN = env("DROPBOX_REFRESH_TOKEN_STAGING", default=None)
 DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/WildePod%20Cloud%20DB/Apps/wildepod_staging"
+
+# UPLOADS AND MODELS
+# ------------------------------------------------------------------------------
+# UPLOAD_SOURCE: "local_folder" (default) imports uploads from folders under LOCAL_UPLOADS_ROOT
+# instead of Dropbox: copy a card's images into the folder an upload names, then mark it complete.
+# "dropbox" uses the staging Dropbox credentials above.
+UPLOAD_SOURCE = env("UPLOAD_SOURCE", default="local_folder")
+LOCAL_UPLOADS_ROOT = env("LOCAL_UPLOADS_ROOT", default=str(ROOT_DIR / "local_uploads"))  # noqa F405
+
+# DETECTOR_BACKEND: "fake" (default) makes up repeatable detections and species for each image
+# instead of calling MegaDetector and the species model on Cloud Run. "cloud" calls them, which
+# needs their URLs, an ID token and thumbnails at a public URL.
+DETECTOR_BACKEND = env("DETECTOR_BACKEND", default="fake")
+
+if UPLOAD_SOURCE not in ("local_folder", "dropbox"):
+    raise ImproperlyConfigured(f"UPLOAD_SOURCE must be 'local_folder' or 'dropbox', not {UPLOAD_SOURCE!r}")
+if DETECTOR_BACKEND not in ("fake", "cloud"):
+    raise ImproperlyConfigured(f"DETECTOR_BACKEND must be 'fake' or 'cloud', not {DETECTOR_BACKEND!r}")
 
 
 # LOGGING

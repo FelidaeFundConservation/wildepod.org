@@ -1,6 +1,7 @@
 # Custom ignore
 local/
 media/
+local_uploads/
 staticfiles/
 siteapps/static/css/main.css.map
 .ipynb_checkpoints/

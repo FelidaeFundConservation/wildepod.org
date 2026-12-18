@@ -610,6 +610,12 @@ class TestUploadProcessing:
 @pytest.mark.django_db
 class TestCheckImageValid:
     """Test check_image_valid function."""
+
+    @pytest.fixture(autouse=True)
+    def cloud_media_url(self, settings):
+        # These cover the cloud path, where thumbnails are fetched from the public bucket URL.
+        # A relative MEDIA_URL (local settings, and Django's default in CI) reads media storage instead.
+        settings.MEDIA_URL = "https://storage.googleapis.com/test-bucket/media/"
     
     @patch('images.processors.upload.requests.get')
     @patch('images.processors.upload.PILImage.open')

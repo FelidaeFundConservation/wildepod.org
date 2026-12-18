@@ -23,12 +23,13 @@ How WildePod decides whether a Category, Species, Activity, or BoundingBox annot
 
 Each annotation gets a `validity` field with one of four states. The state is derived from a **weighted vote sum**: normal users count as `1`, staff and expert users count as `5`. Validity is **computed once at save time** (not on every read), and stored on the model so queries are a single field filter.
 
-| Score                  | Validity    |
-| ---------------------- | ----------- |
-| `score >= 2`           | `VALID`     |
-| `-1 <= score <= 1`     | `UNCERTAIN` |
-| `score <= -2`          | `INVALID`   |
-| (no annotations yet)   | `NULL` (UNSEEN — BoundingBox only) |
+| Score                                              | Validity    |
+| -------------------------------------------------- | ----------- |
+| `score >= 2`                                       | `VALID`     |
+| `score < 0` (more weight against than for)         | `INVALID`   |
+| `score == 0` and a model (e.g. MegaDetector) made it | `INVALID` |
+| otherwise (`0 <= score <= 1`)                      | `UNCERTAIN` |
+| (no annotations yet)                               | `NULL` (UNSEEN — BoundingBox only) |
 
 A staff or expert vote at vote-time **wins outright** (last-vote-wins) regardless of the surrounding sum.
 
@@ -61,11 +62,19 @@ score = weight(obj.created_by)
 
 Then:
 
-| Condition             | Validity     |
-| --------------------- | ------------ |
-| `score >= 2`          | `VALID`      |
-| `score <= -2`         | `INVALID`    |
-| otherwise             | `UNCERTAIN`  |
+| Condition                                          | Validity     |
+| -------------------------------------------------- | ------------ |
+| `score >= 2`                                       | `VALID`      |
+| `score < 0`                                        | `INVALID`    |
+| `score == 0` and `obj.created_by` is a model       | `INVALID`    |
+| otherwise                                          | `UNCERTAIN`  |
+
+A **model** is a detection or identification bot such as MegaDetector: an annotator with `type="bot"` and no `automation_criteria` (`_is_model_annotator()`). The automation annotator is not a model here; it votes with expert weight.
+
+**Why these two INVALID rules?**
+- *More weight against than for.* If two volunteers leave out a box a third volunteer drew (score `-1`), most of the people who looked say it isn't there. Before December 2026 this needed `-2` (three against one), so such boxes stayed `UNCERTAIN` and kept the whole image open.
+- *A model's suggestion is overturned by one person.* A model's annotation is a suggestion for people to check. One person accepting it already makes it `VALID` (score `2`), so one person rejecting it (score `0`) makes it `INVALID`. A model's suggestion with one accept and one reject stays `UNCERTAIN`.
+- A genuine tie between people (score `0`, a person made it) stays `UNCERTAIN`, and so does two for, one against (score `1`).
 
 ### Concrete examples
 
@@ -73,6 +82,11 @@ Then:
 | -------------------------------------------------------- | ----: | ----------- |
 | Bot creates, no votes                                    |    1  | `UNCERTAIN` |
 | Bot creates + 1 normal accept                            |    2  | `VALID`     |
+| Bot creates + 1 normal reject                            |    0  | `INVALID`   |
+| Bot creates + 1 normal accept + 1 normal reject          |    1  | `UNCERTAIN` |
+| Normal creates + 1 normal reject                         |    0  | `UNCERTAIN` |
+| Normal creates + 2 normal rejects                        |   -1  | `INVALID`   |
+| Normal creates + 1 normal accept + 1 normal reject       |    1  | `UNCERTAIN` |
 | Bot creates + 1 staff accept                             |    6  | `VALID`     |
 | Bot creates + 1 staff reject                             |   -4  | `INVALID`   |
 | Bot creates + 2 normal accepts + 1 staff reject          |   -2  | `INVALID`   |
@@ -186,7 +200,7 @@ This means a bbox is considered valid as long as it has _any_ valid categorizati
 
 The bbox's own M2M votes are still recorded by `vote()` for audit purposes but do not feed the cascade formula above directly — children dictate the answer. In practice they still influence it: **rejecting a bbox propagates the same reject vote onto its existing Category/Species/Activity children** via `reject_children()` (`processors/annotation.py`), called from both places a bbox gets rejected — `handle_bbox_deletions()` (the box was dropped from the submission) and `edit_bbox_coordinates()` (the box was redrawn past the 2% tolerance, so the original is rejected and replaced). This keeps the two in sync without special-casing the cascade itself — a rejected child reaches `INVALID` through the normal `compute_validity()` path (or gets deleted outright if the rejecter is also its own creator with no other accepts, per `vote()`'s usual self-reject edge case), and the cascade rule above takes it from there.
 
-This propagation was added after a bug where it was missing: a volunteer rejecting a bogus/duplicate bbox (e.g. a bad auto-detection) only voted on the bbox's own M2M, never on its children. An orphaned child nobody separately voted on then sat at `UNCERTAIN` forever (just its creator's implicit vote, never reaching the ±2 threshold), and since the cascade treats *any* `UNCERTAIN` child as `UNCERTAIN` for the whole bbox — and the image-level pipeline gate blocks on *any* `UNCERTAIN` bbox in the image — one dead phantom box could permanently stall an otherwise fully-resolved image. See PR [#569](https://github.com/FelidaeFundConservation/wildepod.org/pull/569), which found this affected ~378K images in prod, and the one-off `backfill_orphaned_bbox_rejections` management command that sweeps images stuck under the pre-fix behavior.
+This propagation was added after a bug where it was missing: a volunteer rejecting a bogus/duplicate bbox (e.g. a bad auto-detection) only voted on the bbox's own M2M, never on its children. An orphaned child nobody separately voted on then sat at `UNCERTAIN` forever (just its creator's implicit vote, never reaching a threshold), and since the cascade treats *any* `UNCERTAIN` child as `UNCERTAIN` for the whole bbox — and the image-level pipeline gate blocks on *any* `UNCERTAIN` bbox in the image — one dead phantom box could permanently stall an otherwise fully-resolved image. See PR [#569](https://github.com/FelidaeFundConservation/wildepod.org/pull/569), which found this affected ~378K images in prod, and the one-off `backfill_orphaned_bbox_rejections` management command that sweeps images stuck under the pre-fix behavior.
 
 ---
 
@@ -227,7 +241,7 @@ These disagreed on edge cases. The ORM-manager version was also outright broken 
 - **One writer** (`calculate*AnnotationFlags`) persists `validity` to the DB.
 - **Stored on the model** — no per-query recomputation.
 - **ORM managers** are simple field filters that work uniformly across all four annotation models.
-- The export SQL still recomputes validity on the fly (no schema dependency), but it now uses the same rule and could be replaced with a `WHERE validity = 'VALID'` query once stored values are validated in production.
+- The export SQL still recomputes validity on the fly (no schema dependency), but it now uses the same rule and could be replaced with a `WHERE validity = 'VALID'` query once stored values are validated in production. (Its species columns already treated a negative score as invalid; since December 2026 `compute_validity` agrees, and both treat a model's species at score `0` as invalid.)
 
 ---
 

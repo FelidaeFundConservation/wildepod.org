@@ -47,7 +47,9 @@ SINGLE_HUMAN_RULE = "single_human"
 AUTOMATION_BOT_NAME = "MegaDetector-Auto"
 AUTOMATION_BOT_VERSION = "v5a.0.0"
 
-# Vote weight model: normal=1, staff/expert=5, threshold>=2 for VALID, <=-2 for INVALID.
+# Vote weight model: normal=1, staff/expert=5. VALID at score >= 2. INVALID when more weight
+# is against than for (score < 0), or, for an annotation a detection/identification model
+# made, as soon as the human votes against it at least cancel it out (score <= 0).
 # Future tier splits (expert vs staff) only require updating _weight() — the
 # _is_staff_or_expert() role check stays as the override gate.
 NORMAL_VOTE_WEIGHT = 1
@@ -100,6 +102,16 @@ def _is_staff_or_expert(annotator: Optional[Annotator]) -> bool:
 
 def _weight(annotator: Optional[Annotator]) -> int:
     return STAFF_OR_EXPERT_VOTE_WEIGHT if _is_staff_or_expert(annotator) else NORMAL_VOTE_WEIGHT
+
+
+def _is_model_annotator(annotator: Optional[Annotator]) -> bool:
+    """True for a detection/identification model's annotator, such as MegaDetector.
+
+    Not for the criteria-bearing automation annotator, which votes with expert weight (see
+    ``_is_staff_or_expert``). A model's annotation is a suggestion for people to check, so one
+    person's reject is enough to overturn it, the same way one person's accept confirms it.
+    """
+    return bool(annotator) and annotator.type == "bot" and not annotator.automation_criteria
 
 
 def compute_validity(
@@ -158,7 +170,9 @@ def compute_validity(
 
     if score >= VALIDITY_THRESHOLD:
         validity = Validity.VALID
-    elif score <= -VALIDITY_THRESHOLD:
+    elif score < 0 or (score == 0 and _is_model_annotator(obj.created_by)):
+        # More weight against than for; or a model's suggestion that people have voted
+        # down at least as much as anyone confirmed it.
         validity = Validity.INVALID
     else:
         validity = Validity.UNCERTAIN

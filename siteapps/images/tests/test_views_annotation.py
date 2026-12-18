@@ -44,6 +44,7 @@ from images.models import (
     SpeciesName,
     ActivityType,
     Annotator,
+    Bot,
 )
 
 User = get_user_model()
@@ -773,6 +774,83 @@ class TestOrphanedRejectedBboxDoesNotBlockPipeline:
         assert bad_category.validity == "INVALID"
         assert bad_bbox.validity == "INVALID"
         assert image.category_pipeline_complete is True
+
+
+@pytest.mark.django_db
+class TestDroppedBboxMajorityRule:
+    """
+    A box most of its reviewers dropped is INVALID, and so is a model's box that people
+    voted down at least as much as anyone confirmed it, so neither keeps the image's
+    category pipeline open. A genuine tie between two people stays UNCERTAIN for another
+    vote. See VOTING_LOGIC.md.
+    """
+
+    def _image_with_valid_box(self, image, user):
+        image.processed = True
+        image.save()
+        creator, _ = Annotator.objects.get_or_create(type="human", human=user)
+        good_bbox = BoundingBox.objects.create(image=image, x=0.1, y=0.1, w=0.3, h=0.3, created_by=creator)
+        good_category = Category.objects.create(bounding_box=good_bbox, name="animal", created_by=creator)
+        accepter_user = User.objects.create_user(email="accepter@test.com", password="pass")
+        vote(good_category, Annotator.objects.get_or_create(type="human", human=accepter_user)[0], accept=True)
+        return creator
+
+    def _drop(self, image, bbox, n):
+        for i in range(n):
+            dropper_user = User.objects.create_user(email=f"dropper{i}@test.com", password="pass")
+            dropper, _ = Annotator.objects.get_or_create(type="human", human=dropper_user)
+            handle_bbox_deletions(
+                initial_bboxes=[str(bbox.id)],
+                formatted_annotations={},
+                user=dropper_user,
+                annotator=dropper,
+                image=image,
+            )
+
+    def _megadetector(self):
+        bot = Bot.objects.create(name="MegaDetector", version="v5a.0.0")
+        return Annotator.objects.create(type="bot", bot=bot)
+
+    def test_volunteer_box_dropped_by_two_volunteers_is_invalid(self, image, user):
+        creator = self._image_with_valid_box(image, user)
+        bad_bbox = BoundingBox.objects.create(image=image, x=0.6, y=0.6, w=0.2, h=0.2, created_by=creator)
+        bad_category = Category.objects.create(bounding_box=bad_bbox, name="animal", created_by=creator)
+
+        self._drop(image, bad_bbox, 2)  # score 1 - 2 = -1
+        calculateCategoryAnnotationFlags(image)
+
+        bad_category.refresh_from_db()
+        bad_bbox.refresh_from_db()
+        assert bad_category.validity == "INVALID"
+        assert bad_bbox.validity == "INVALID"
+        assert image.category_pipeline_complete is True
+
+    def test_megadetector_box_dropped_by_one_volunteer_is_invalid(self, image, user):
+        self._image_with_valid_box(image, user)
+        megadetector = self._megadetector()
+        bad_bbox = BoundingBox.objects.create(image=image, x=0.6, y=0.6, w=0.2, h=0.2, created_by=megadetector)
+        bad_category = Category.objects.create(bounding_box=bad_bbox, name="animal", created_by=megadetector)
+
+        self._drop(image, bad_bbox, 1)  # score 1 - 1 = 0, and a model made it
+        calculateCategoryAnnotationFlags(image)
+
+        bad_category.refresh_from_db()
+        bad_bbox.refresh_from_db()
+        assert bad_category.validity == "INVALID"
+        assert bad_bbox.validity == "INVALID"
+        assert image.category_pipeline_complete is True
+
+    def test_volunteer_box_dropped_by_one_volunteer_stays_uncertain(self, image, user):
+        creator = self._image_with_valid_box(image, user)
+        tied_bbox = BoundingBox.objects.create(image=image, x=0.6, y=0.6, w=0.2, h=0.2, created_by=creator)
+        tied_category = Category.objects.create(bounding_box=tied_bbox, name="animal", created_by=creator)
+
+        self._drop(image, tied_bbox, 1)  # one person for, one against: a tie
+        calculateCategoryAnnotationFlags(image)
+
+        tied_category.refresh_from_db()
+        assert tied_category.validity == "UNCERTAIN"
+        assert image.category_pipeline_complete is False
 
 
 @pytest.mark.django_db

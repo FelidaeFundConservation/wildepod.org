@@ -4,16 +4,19 @@
 -- LICENSE file in the root directory of this source tree.
 
 WITH
--- Extract annotator details. Add staff/experts vote weights so that one vote from them is enough
+-- Extract annotator details. Add staff/experts vote weights so that one vote from them is enough.
+-- Weights and is_model mirror _weight() and _is_model_annotator() in processors/annotation.py.
 annotator AS (
   SELECT
     ia.id,
     uu.is_staff,
     uu.is_expert,
     CASE
-      WHEN uu.is_expert OR uu.is_staff THEN 5
-      ELSE 1 -- can further disambiguate between normal volunteers and bots if needed
-    END vote_weight
+      WHEN uu.is_expert OR uu.is_staff OR COALESCE(ia.automation_criteria, '') <> '' THEN 5
+      ELSE 1
+    END vote_weight,
+    -- A detection/identification model such as MegaDetector (not the automation annotator)
+    (ia.type = 'bot' AND COALESCE(ia.automation_criteria, '') = '') AS is_model
   FROM images_annotator ia
   LEFT JOIN users_user uu ON uu.id = ia.human_id
   LEFT JOIN images_bot ib ON ib.id = ia.bot_id
@@ -63,7 +66,8 @@ species_created AS (
     s.id species_id,
     s.bounding_box_id,
     isn.name,
-    a.vote_weight created_votes
+    a.vote_weight created_votes,
+    COALESCE(a.is_model, FALSE) created_by_model
   FROM images_species s
   LEFT JOIN images_speciesname isn ON isn.id = s.name_id
   LEFT JOIN annotator a ON a.id = s.created_by_id
@@ -90,11 +94,19 @@ correct_species AS (
     sc.bounding_box_id,
     sc.species_id,
     sc.name,
+    sc.created_by_model,
     sc.created_votes + COALESCE(sa.accepted_votes,0) - COALESCE(sr.rejected_votes,0) votes
   FROM species_created sc
   LEFT JOIN species_accepted sa USING (species_id)
   LEFT JOIN species_rejected sr USING (species_id)
   ORDER BY sc.bounding_box_id, votes DESC
+),
+-- Same rule as compute_validity(): VALID at 2 or more; INVALID below 0, or at 0 when a model made it
+species_validity AS (
+    SELECT
+      cs.*,
+      (cs.votes < 0 OR (cs.votes = 0 AND cs.created_by_model)) AS is_invalid
+    FROM correct_species cs
 ),
 -- Get the image level aggregated counts via bounding boxes to the species data
 species_bounding_boxes AS (
@@ -102,11 +114,11 @@ species_bounding_boxes AS (
       cs.bounding_box_id,
       bb.image_id,
       cs.species_id,
-      CASE WHEN cs.votes >=0 THEN cs.name ELSE NULL END AS name,
+      CASE WHEN NOT cs.is_invalid THEN cs.name ELSE NULL END AS name,
       cs.votes,
       COUNT(CASE WHEN cs.votes >= 2 THEN 1 END) OVER (PARTITION BY bb.image_id) AS valid_species,
-      COUNT(CASE WHEN cs.votes < 2 AND cs.votes >= 0 THEN 1 END) OVER (PARTITION BY bb.image_id) AS uncertain_species
-    FROM correct_species cs
+      COUNT(CASE WHEN cs.votes < 2 AND NOT cs.is_invalid THEN 1 END) OVER (PARTITION BY bb.image_id) AS uncertain_species
+    FROM species_validity cs
     INNER JOIN images_boundingbox bb ON bb.id = cs.bounding_box_id
 ),
 -- Get the bounding boxes while aggregating validity status by image_id

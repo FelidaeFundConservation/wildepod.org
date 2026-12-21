@@ -97,7 +97,7 @@ class TestDeleteUpload:
 
         assert Upload.objects.filter(id=upload.id).exists()
 
-    @pytest.mark.parametrize("bad_id", ["not-a-uuid", str(uuid.uuid4())])
+    @pytest.mark.parametrize("bad_id", ["not-a-uuid", str(uuid.uuid4())], ids=["malformed", "unknown"])
     def test_unknown_upload(self, bad_id):
         with pytest.raises(CommandError, match="No upload"):
             run("--upload_id", bad_id)

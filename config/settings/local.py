@@ -114,15 +114,21 @@ DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/WildePod%20Cloud%20DB/Apps/wi
 UPLOAD_SOURCE = env("UPLOAD_SOURCE", default="local_folder")
 LOCAL_UPLOADS_ROOT = env("LOCAL_UPLOADS_ROOT", default=str(ROOT_DIR / "local_uploads"))  # noqa F405
 
-# DETECTOR_BACKEND: "fake" (default) makes up repeatable detections and species for each image
-# instead of calling MegaDetector and the species model on Cloud Run. "cloud" calls them, which
-# needs their URLs, an ID token and thumbnails at a public URL.
+# DETECTOR_BACKEND: always "fake" here, which makes up repeatable detections and species for each
+# image instead of calling MegaDetector and the species model on Cloud Run. Those fetch the image
+# from its URL, and thumbnails here are only served from the relative /media/ path above, so the
+# call fails -- after the detector's retries, about half an hour per image. To run the real models,
+# use settings whose thumbnails live in the bucket (config.settings.staging).
 DETECTOR_BACKEND = env("DETECTOR_BACKEND", default="fake")
 
 if UPLOAD_SOURCE not in ("local_folder", "dropbox"):
     raise ImproperlyConfigured(f"UPLOAD_SOURCE must be 'local_folder' or 'dropbox', not {UPLOAD_SOURCE!r}")
-if DETECTOR_BACKEND not in ("fake", "cloud"):
-    raise ImproperlyConfigured(f"DETECTOR_BACKEND must be 'fake' or 'cloud', not {DETECTOR_BACKEND!r}")
+if DETECTOR_BACKEND != "fake":
+    raise ImproperlyConfigured(
+        f"DETECTOR_BACKEND must be 'fake' with config.settings.local, not {DETECTOR_BACKEND!r}: the cloud"
+        " detectors fetch thumbnails by URL, and local thumbnails are not public. Use config.settings.staging"
+        " to run the real models."
+    )
 
 
 # LOGGING

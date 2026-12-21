@@ -119,12 +119,13 @@ The fake detector does not look at the pictures. It picks a scene from each file
 same file always gets the same result, and a folder gets a mix of blanks, animals, people and vehicles
 with boxes and species to annotate. Its boxes are made by a bot named `FakeDetector`, never `MegaDetector`.
 
-Two settings in `.env` control this, and are only read by `config.settings.local`:
+`UPLOAD_SOURCE` in `.env` picks where uploads come from, and is only read by `config.settings.local`:
+`local_folder` (the default) uses folders under `LOCAL_UPLOADS_ROOT` (default `local_uploads/`), and
+`dropbox` uses the staging Dropbox with the `DROPBOX_*_STAGING` credentials.
 
-| Setting | Default | Other value |
-| --- | --- | --- |
-| `UPLOAD_SOURCE` | `local_folder`: folders under `LOCAL_UPLOADS_ROOT` (default `local_uploads/`) | `dropbox`: the staging Dropbox, with the `DROPBOX_*_STAGING` credentials |
-| `DETECTOR_BACKEND` | `fake` | `cloud`: MegaDetector and the species model on Cloud Run, which need their URLs, an `ID_TOKEN` and thumbnails at a public URL |
+Detection is always fake with these settings. The real models on Cloud Run fetch each thumbnail by URL,
+and local thumbnails are not public, so to run them use `config.settings.staging`, whose thumbnails live
+in the bucket.
 
 #### What each command does
 

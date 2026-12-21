@@ -5,6 +5,7 @@
 
 import logging
 import os
+import threading
 from io import BytesIO
 
 import dropbox
@@ -102,14 +103,31 @@ def add_thumbnail(image: Image, dbx=None):
         return
 
 
+# process_upload runs up to MAX_THREADS_FOR_IMAGE_PROCESSING images at once, and on a fresh database
+# they all reach the fake bot's first lookup together. Annotator has no unique constraint, so
+# unguarded get_or_create calls could each insert one, and every lookup after that would raise
+# MultipleObjectsReturned. Local settings run in one process, so a lock is enough.
+_fake_annotator_lock = threading.Lock()
+
+
+def get_fake_bot_annotator():
+    """The FakeDetector bot and its annotator, created on first use."""
+    with _fake_annotator_lock:
+        bot, _ = Bot.objects.get_or_create(
+            name=FAKE_BOT_NAME,
+            version=FAKE_BOT_VERSION,
+            defaults={"task_type": "Object Detection", "threshold": FAKE_BOT_THRESHOLD, "model_api_url": ""},
+        )
+        # The oldest, should duplicates exist from before this lock (or from another process).
+        annotator = Annotator.objects.filter(type="bot", bot=bot).order_by("created").first()
+        if annotator is None:
+            annotator = Annotator.objects.create(type="bot", bot=bot)
+    return bot, annotator
+
+
 def run_fake_inference(image: Image, species: bool = False):
     """run_model_inference() with made-up results, for DETECTOR_BACKEND "fake" (local only)."""
-    bot, _ = Bot.objects.get_or_create(
-        name=FAKE_BOT_NAME,
-        version=FAKE_BOT_VERSION,
-        defaults={"task_type": "Object Detection", "threshold": FAKE_BOT_THRESHOLD, "model_api_url": ""},
-    )
-    annotator, _ = Annotator.objects.get_or_create(type="bot", bot=bot)
+    bot, annotator = get_fake_bot_annotator()
 
     if species:
         detections = fake_species_classes(image)

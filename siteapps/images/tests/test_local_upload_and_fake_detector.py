@@ -318,3 +318,60 @@ class TestLocalPipelinePieces:
         assert response.status_code == 200
         expected = (local_everything / "uploads").resolve() / "2026-05-01 - test - st1"
         assert str(expected) in response.content.decode()
+
+
+# The fake bot's annotator, looked up from many threads at once
+# ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_fake_bot_annotator_is_created_once_across_threads():
+    """process_upload's worker threads all reach the first lookup together on a fresh database."""
+    import threading
+    import time
+
+    from django.db import connection
+    from images.models import Annotator
+    from images.processors.image import get_fake_bot_annotator
+
+    real_create = Annotator.objects.create
+
+    def slow_create(**kwargs):
+        time.sleep(0.05)  # widen the window between "none found" and the insert
+        return real_create(**kwargs)
+
+    barrier = threading.Barrier(6)
+    results, errors = [], []
+
+    def worker():
+        try:
+            barrier.wait()
+            results.append(get_fake_bot_annotator()[1].pk)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    with patch.object(Annotator.objects, "create", side_effect=slow_create):
+        threads = [threading.Thread(target=worker) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    assert errors == []
+    assert Annotator.objects.filter(bot__name="FakeDetector").count() == 1
+    assert len(set(results)) == 1
+
+
+@pytest.mark.django_db
+def test_fake_bot_annotator_tolerates_existing_duplicates():
+    """Duplicates made before the lock existed must not stop processing."""
+    from images.models import Annotator
+    from images.processors.image import get_fake_bot_annotator
+
+    bot = Bot.objects.create(name="FakeDetector", version="local", threshold=0.2)
+    first = Annotator.objects.create(type="bot", bot=bot)
+    Annotator.objects.create(type="bot", bot=bot)
+
+    assert get_fake_bot_annotator() == (bot, first)

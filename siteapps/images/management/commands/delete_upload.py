@@ -14,7 +14,9 @@ Only an upload that has already been soft deleted (from the upload page) can be 
 the usual route stays the reversible one and this is the last step after it.
 
 What is deleted: the upload row, its images, their bounding boxes and the annotations, votes
-and queue memberships that cascade from them. All of it happens in one transaction.
+and queue memberships that cascade from them. The images' ids are also taken out of any
+searched queue's image_order, with its position moved back to match. All of it happens in
+one transaction.
 
 What is NOT deleted:
   - The upload's django-simple-history rows. They stay as the audit trail, and gain a final
@@ -70,6 +72,9 @@ class Command(BaseCommand):
         self.stdout.write("Would delete:" if not options["confirm"] else "Deleting:")
         for label, count in sorted(counts.items()):
             self.stdout.write(f"  {count:>7}  {label}")
+        self.stdout.write(
+            f"Queues whose search order lists these images: {self._ordered_queues(upload).count()}"
+        )
 
         if not options["confirm"]:
             self.stdout.write(self.style.WARNING("Dry run: nothing was deleted. Pass --confirm to delete."))
@@ -77,11 +82,38 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             upload = Upload.objects.select_for_update().get(id=upload.id)
+            # Before the images go: the queue links that find these queues go with them.
+            self._trim_queue_orders(upload)
             # Images first: Image.upload is PROTECT, so the upload can only go once they have.
             upload.images.all().delete()
             upload.delete()
 
         self.stdout.write(self.style.SUCCESS(f"Deleted upload {upload_id}."))
+
+    def _ordered_queues(self, upload):
+        """Searched queues (the ones with a recorded image_order) holding any of the upload's images."""
+        from images.models import ImageQueue
+
+        return ImageQueue.objects.filter(images__upload=upload).exclude(image_order=[]).distinct()
+
+    def _trim_queue_orders(self, upload):
+        """Take the upload's image ids out of every queue's image_order, keeping position in step.
+
+        Deleting the images removes their queue links, but image_order is a plain JSON list of
+        ids and keeps them. position is an index into that list while ordered_images() only
+        returns images that still exist, so a stale id ahead of the cursor would shift what the
+        annotate view serves and skip an image for each one.
+        """
+        from images.models import ImageQueue
+
+        doomed = {str(image_id) for image_id in upload.images.values_list("id", flat=True)}
+        queue_ids = self._ordered_queues(upload).values_list("id", flat=True)
+
+        for queue in ImageQueue.objects.select_for_update().filter(id__in=list(queue_ids)):
+            removed_before_cursor = sum(1 for image_id in queue.image_order[: queue.position] if image_id in doomed)
+            queue.image_order = [image_id for image_id in queue.image_order if image_id not in doomed]
+            queue.position -= removed_before_cursor
+            queue.save(update_fields=["image_order", "position"])
 
     def _collect(self, upload):
         """Count every row that deleting the upload's images, then the upload, would remove.

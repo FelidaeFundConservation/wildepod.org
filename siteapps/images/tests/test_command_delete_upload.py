@@ -68,6 +68,27 @@ class TestDeleteUpload:
         # The audit trail survives, ending in a deletion record.
         assert Upload.history.filter(id=doomed.id).latest().history_type == "-"
 
+    def test_searched_queue_keeps_its_place(self, doomed):
+        """Deleted ids leave image_order, and position moves back by those before it."""
+        d1, d2 = Image.objects.filter(upload=doomed).order_by("id")
+        a, b, c = ImageFactory.create_batch(3)
+        queue = ImageQueue.objects.create(assigned_to=AnnotatorFactory())
+        queue.add_images([a, d1, b, d2, c])
+        queue.position = 3  # a, d1 and b have been worked; d2 is next
+        queue.save()
+
+        out = run("--upload_id", str(doomed.id))
+        assert "search order lists these images: 1" in out
+        queue.refresh_from_db()
+        assert len(queue.image_order) == 5  # dry run leaves it alone
+
+        run("--upload_id", str(doomed.id), "--confirm")
+
+        queue.refresh_from_db()
+        assert queue.image_order == [str(a.id), str(b.id), str(c.id)]
+        assert queue.position == 2
+        assert queue.ordered_images()[queue.position :] == [c]
+
     def test_refuses_an_upload_that_is_not_soft_deleted(self):
         upload = ImageFactory().upload
 

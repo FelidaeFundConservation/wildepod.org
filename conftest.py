@@ -66,12 +66,16 @@ def no_google_credentials(monkeypatch):
     mock the client itself, so they never reach this.
     """
     import google.auth
+    import google.oauth2.id_token
     from google.auth.exceptions import DefaultCredentialsError
 
     def _refuse(*args, **kwargs):
         raise DefaultCredentialsError("Tests must not look up Google Cloud credentials; mock the client.")
 
     monkeypatch.setattr(google.auth, "default", _refuse)
+    # ID tokens skip google.auth.default: fetch_id_token reads GOOGLE_APPLICATION_CREDENTIALS and
+    # then pings the metadata server, both through fetch_id_token_credentials.
+    monkeypatch.setattr(google.oauth2.id_token, "fetch_id_token_credentials", _refuse)
 
 
 @pytest.fixture

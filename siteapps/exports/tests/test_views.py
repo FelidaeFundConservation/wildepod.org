@@ -586,6 +586,38 @@ class TestCreateSnapshotSql:
         snapshot = Snapshot.objects.get(volunteer=user)
         assert snapshot.status == "failed"
 
+    @patch("exports.views.export_image_data_sql")
+    def test_create_snapshot_sql_dates_start_at_midnight_utc_minus_8(self, mock_export, user, upload, settings, tmp_path):
+        """The date range runs from midnight UTC-8 to midnight UTC-8 on SQLite too, which compares
+        timestamps as text and would ignore a "-08:00" written into the date string."""
+        from conftest_factories import BoundingBoxFactory
+
+        settings.MEDIA_ROOT = str(tmp_path)
+        taken = {
+            "before_start": "2026-02-28T23:30:00-08:00",
+            "on_start_day": "2026-03-01T00:30:00-08:00",
+            "after_end": "2026-03-02T00:30:00-08:00",
+        }
+        for name, when in taken.items():
+            image = Image.objects.create(
+                upload=upload,
+                dropbox_file_name=f"{name}.jpg",
+                dropbox_file_path=f"/test/{name}.jpg",
+                dropbox_file_path_display=f"/test/{name}.jpg",
+                dropbox_content_hash=f"hash_{name}",
+                dropbox_file_id=f"file_id_{name}",
+                file_size=2048,
+                trigger_timestamp=datetime.fromisoformat(when),
+                thumbnail_gcloud_path=f"thumbnails/{name}.jpg",
+            )
+            BoundingBoxFactory(image=image, validity="VALID")
+
+        create_snapshot_sql({"user": user.pk, "start_date": "2026-03-01", "end_date": "2026-03-02"})
+
+        assert Snapshot.objects.get(volunteer=user).status == "done"
+        exported = mock_export.call_args[0][1]
+        assert [row[2] for row in exported] == ["on_start_day.jpg"]  # dropbox_file_name
+
 
 # Test start_export Function
 # ------------------------------------------------------------------------------

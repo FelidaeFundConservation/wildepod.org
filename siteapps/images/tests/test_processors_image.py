@@ -589,3 +589,12 @@ class TestProcessImage:
         # Image should not be marked as processed
         image.refresh_from_db()
         assert image.processed is False
+
+
+def test_tests_cannot_look_up_an_id_token():
+    """conftest refuses ID token lookups as well, which never go through google.auth.default."""
+    import google.oauth2.id_token
+    from google.auth.exceptions import DefaultCredentialsError
+
+    with pytest.raises(DefaultCredentialsError, match="must not look up"):
+        google.oauth2.id_token.fetch_id_token(Mock(), "https://detector.example")

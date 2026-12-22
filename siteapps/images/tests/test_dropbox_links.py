@@ -20,25 +20,26 @@ PREFIX = "https://www.dropbox.com/work/Bhutan%20Wildepod/Apps/wildepod_bhutan"
 DISPLAY_PATH = (
     "/2025-10-24 - jigme singye wangchuck national park - jswnp-fm-014/" "JSWNP_FM_014 A (Phungzor)/RCNX1953.JPG"
 )
+FILE_PREFIX = "https://www.dropbox.com/preview/Bhutan%20Wildepod/Apps/wildepod_bhutan"
 EXPECTED_URL = (
-    PREFIX + "/2025-10-24%20-%20jigme%20singye%20wangchuck%20national%20park%20-%20jswnp-fm-014/"
-    "JSWNP_FM_014%20A%20%28Phungzor%29?preview=RCNX1953.JPG"
+    FILE_PREFIX + "/2025-10-24%20-%20jigme%20singye%20wangchuck%20national%20park%20-%20jswnp-fm-014/"
+    "JSWNP_FM_014%20A%20%28Phungzor%29/RCNX1953.JPG?role=work"
 )
 
 
 class TestDropboxFileWebUrl:
-    def test_opens_the_folder_and_previews_the_file(self, settings):
+    def test_opens_the_file_viewer_not_the_folder(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX
         assert dropbox_file_web_url(DISPLAY_PATH) == EXPECTED_URL
 
     def test_file_at_the_app_root(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX
-        assert dropbox_file_web_url("/IMG_0001.JPG") == PREFIX + "?preview=IMG_0001.JPG"
+        assert dropbox_file_web_url("/IMG_0001.JPG") == FILE_PREFIX + "/IMG_0001.JPG?role=work"
 
     def test_characters_that_would_end_the_url_early_are_escaped(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX
         url = dropbox_file_web_url("/card #2/a&b?.jpg")
-        assert url == PREFIX + "/card%20%232?preview=a%26b%3F.jpg"
+        assert url == FILE_PREFIX + "/card%20%232/a%26b%3F.jpg?role=work"
 
     def test_trailing_slash_on_the_prefix_is_not_doubled(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX + "/"
@@ -66,7 +67,7 @@ class TestImageDropboxWebUrl:
     def test_falls_back_to_the_lowercase_path(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX
         image = ImageFactory(dropbox_file_path="/a/b.jpg", dropbox_file_path_display="")
-        assert image.dropbox_web_url == PREFIX + "/a?preview=b.jpg"
+        assert image.dropbox_web_url == FILE_PREFIX + "/a/b.jpg?role=work"
 
 
 @pytest.mark.django_db

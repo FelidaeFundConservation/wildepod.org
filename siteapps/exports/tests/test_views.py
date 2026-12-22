@@ -411,7 +411,7 @@ class TestExecuteExportQuerySql:
             [
                 "https://www.dropbox.com/work/Team/Apps/app/Card%201",
                 "thumbs/a.jpg",
-                "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG",
+                "https://www.dropbox.com/preview/Team/Apps/app/Card%201/Folder%20A/RCNX0001.JPG?role=work",
             ]
         ]
 
@@ -448,7 +448,7 @@ class TestExecuteExportQuerySql:
         header, row = (line.split("\t") for line in mock_archive.writestr.call_args[0][1].splitlines()[:2])
         written = dict(zip(header, row))
         assert written["dropbox_link"] == (
-            "https://www.dropbox.com/work/Team/Apps/app/Card%201/Folder%20A?preview=RCNX0001.JPG"
+            "https://www.dropbox.com/preview/Team/Apps/app/Card%201/Folder%20A/RCNX0001.JPG?role=work"
         )
         assert written["upload_folder"] == "https://www.dropbox.com/work/Team/Apps/app/card%201"
 

@@ -8,22 +8,43 @@
 from urllib.parse import quote
 
 from django.conf import settings
+from django.core.checks import Error, register
+
+FOLDER_PAGE = "dropbox.com/work/"
+FILE_PAGE = "dropbox.com/preview/"
 
 
 def dropbox_file_web_url(file_path):
     """The dropbox.com page that shows one file, for someone signed in to the team account.
 
-    The web app reads every path under DROPBOX_URL_PREFIX as a folder, so pasting a file's path
-    on the end -- what the site used to do -- asks it to open a folder named after the file and
-    gets nothing. A file opens as its folder with the file named in ?preview=, which is the URL
-    Dropbox itself shows when someone clicks the file there.
+    DROPBOX_URL_PREFIX is a folder page (dropbox.com/work/...), and the web app opens every path
+    under it as a folder. Dropbox's file viewer lives at dropbox.com/preview/ with the same path
+    after it, so the file link swaps the one for the other. A folder link with the file named in
+    ?preview= used to work too, but Dropbox's current web app ignores it and shows the folder.
     """
-    folder, _, name = file_path.rpartition("/")
-    prefix = settings.DROPBOX_URL_PREFIX.rstrip("/")
-    return f"{prefix}{quote(folder)}?preview={quote(name, safe='')}"
+    prefix = settings.DROPBOX_URL_PREFIX.rstrip("/").replace(FOLDER_PAGE, FILE_PAGE, 1)
+    return f"{prefix}{quote('/' + file_path.lstrip('/'))}?role=work"
 
 
 def dropbox_folder_web_url(folder_path):
     """The dropbox.com page for a folder, such as an upload's, for someone signed in to the team account."""
     prefix = settings.DROPBOX_URL_PREFIX.rstrip("/")
     return f"{prefix}{quote('/' + folder_path.lstrip('/'))}"
+
+
+@register()
+def check_dropbox_url_prefix(app_configs, **kwargs):
+    """Fail migrate, check and runserver on a prefix the file links can't use, not link images to folders."""
+    prefix = settings.DROPBOX_URL_PREFIX
+    if prefix and FOLDER_PAGE not in prefix:
+        return [
+            Error(
+                f"DROPBOX_URL_PREFIX must be a {FOLDER_PAGE} URL, not {prefix!r}.",
+                hint=(
+                    f"Image links swap {FOLDER_PAGE} for {FILE_PAGE}; with any other prefix each image "
+                    "links to a folder named after the file, which Dropbox can't find."
+                ),
+                id="images.E001",
+            )
+        ]
+    return []

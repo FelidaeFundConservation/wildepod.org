@@ -10,7 +10,7 @@ import json
 import logging
 import threading
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from itertools import groupby
 
@@ -207,7 +207,7 @@ def write_row(
         image.id,
         image.dropbox_content_hash,
         image.dropbox_file_name,
-        f"""https://storage.googleapis.com/{settings.GS_BUCKET_NAME}/media/{image.thumbnail_gcloud_path}""",
+        f"{settings.MEDIA_URL}{image.thumbnail_gcloud_path}",
         image.dropbox_web_url,
         image.trigger_timestamp,
         image.latitude,
@@ -401,6 +401,24 @@ def execute_export_query_sql(macrosite_param=None, station_id_param=None, start_
         return with_dropbox_links(columns, cursor.fetchall())
 
 
+# Snapshot dates are whole days from midnight UTC-8 (Pacific standard time), as they always have been.
+EXPORT_DAY_OFFSET = timezone(timedelta(hours=-8))
+
+
+def export_day_start(day):
+    """Midnight UTC-8 at the start of a YYYY-MM-DD day, ready to compare with trigger_timestamp
+    in export_images.sql, or None when there is no day.
+
+    The database backend formats it rather than the code passing "YYYY-MM-DD 00:00:00-08:00"
+    text. PostgreSQL reads that offset, but SQLite keeps timestamps as UTC text and compares the
+    strings as they are, which would put the boundary 8 hours off.
+    """
+    if not day:
+        return None
+    start = datetime.strptime(day, settings.EXPORT_DATE_FORMAT).replace(tzinfo=EXPORT_DAY_OFFSET)
+    return connection.ops.adapt_datetimefield_value(start)
+
+
 def create_snapshot_sql(data):
     """This is a hacky function to create a snapshot inside a thread and update the object when done"""
     # Fetch the volunteer from the request data using the primary key
@@ -436,16 +454,14 @@ def create_snapshot_sql(data):
     if macrosites:
         snapshot.macrosites.set(macrosites)
 
-    if start_date is not None:
-        start_date += " 00:00:00-08:00"
-    if end_date is not None:
-        end_date += " 00:00:00-08:00"
-
-    images = execute_export_query_sql(
-        macrosite_param=macrosites_str, start_date_param=start_date, end_date_param=end_date
-    )
-
     try:
+        # Inside the try so a failing query marks the snapshot failed instead of leaving it pending
+        images = execute_export_query_sql(
+            macrosite_param=macrosites_str,
+            start_date_param=export_day_start(start_date),
+            end_date_param=export_day_start(end_date),
+        )
+
         # Create an archive file to house all the csvs
         zipped_file = BytesIO()
         with zipfile.ZipFile(zipped_file, "w") as archive_file:

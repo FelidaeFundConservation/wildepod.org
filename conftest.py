@@ -54,6 +54,30 @@ def disable_whitenoise_compression(settings):
     settings.STATICFILES_STORAGE = "django.contrib.staticfiles.storage.StaticFilesStorage"
 
 
+@pytest.fixture(autouse=True)
+def no_google_credentials(monkeypatch):
+    """
+    Fail any test whose code goes looking for Google Cloud credentials.
+
+    Local development and CI run without gcloud, so code that builds a Google client
+    (Cloud Tasks, GCS, Secret Manager, ID tokens) outside the cloud settings is a bug.
+    Without this, a developer who happens to have `gcloud auth application-default login`
+    set up would pass tests that fail for everyone else. Tests for cloud code paths
+    mock the client itself, so they never reach this.
+    """
+    import google.auth
+    import google.oauth2.id_token
+    from google.auth.exceptions import DefaultCredentialsError
+
+    def _refuse(*args, **kwargs):
+        raise DefaultCredentialsError("Tests must not look up Google Cloud credentials; mock the client.")
+
+    monkeypatch.setattr(google.auth, "default", _refuse)
+    # ID tokens skip google.auth.default: fetch_id_token reads GOOGLE_APPLICATION_CREDENTIALS and
+    # then pings the metadata server, both through fetch_id_token_credentials.
+    monkeypatch.setattr(google.oauth2.id_token, "fetch_id_token_credentials", _refuse)
+
+
 @pytest.fixture
 def user(db):
     """Create a regular user for testing."""

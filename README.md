@@ -66,7 +66,9 @@
 
   Everything runs on your machine against a local SQLite database, with no GCP access and no risk of touching real data. One command seeds sample camera stations, uploads, images and bounding boxes, so the explore pages and search screens all have something to render. This is the right choice for UI work, template and styling changes, and getting oriented in the codebase.
 
-  Not available locally: Dropbox uploads, cloud tasks, and model processing (MegaDetector / species detection). Those need the cloud environment below.
+  No gcloud login or GCP credentials are needed: thumbnails are read from and written to the local `media/` folder, annotation queues are kept in memory, and data snapshots are built in-process.
+
+  Not available locally: Dropbox uploads and model processing (MegaDetector / species detection). Those need the cloud environment below.
 
 - **Local with Cloud :** Run the Django server locally but connect to Wildepod cloud services: `config.settings.staging`
 
@@ -76,7 +78,14 @@
 
 ### Strictly Local: Run the Django server locally for the first time
 
-After `uv sync`, three commands take you from a fresh clone to a working site with sample data:
+After `uv sync`, copy the example environment file (the settings refuse to start without a `.env`)
+and replace `DJANGO_SECRET_KEY` with any random string:
+
+```
+cp .env.local.example .env
+```
+
+Then three commands take you from a fresh clone to a working site with sample data:
 
 ```
 uv run manage.py migrate         --settings=config.settings.local
@@ -88,10 +97,9 @@ Open http://127.0.0.1:8000 and log in as one of the seeded volunteers, for examp
 `ana@wildepod.local` / `wildepod-local-dev`. Explore, search and the upload screens
 are all populated with the seeded data.
 
-> **Annotation pages need one more piece.** `base.py` sets `DATASTORE_CLIENT = None`
-> outside GCP, and the annotation views call into it, so **Images → Annotate Species**
-> raises `AttributeError` on a strictly-local run. The in-memory stand-in that fixes
-> this lands with the staff-review work in #548.
+Annotation pages work too. Their queues are held in memory by a stand-in for Google Cloud
+Datastore (`config/settings/_local_datastore.py`), so a queue resets whenever the dev server
+restarts, which the autoreloader does on every code change.
 
 That's the whole setup. The rest of this section explains what those commands do and how to adjust things.
 

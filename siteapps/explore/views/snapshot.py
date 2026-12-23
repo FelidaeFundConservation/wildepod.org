@@ -20,7 +20,6 @@ from django.views.generic import FormView, ListView, View
 from explore.forms import CreateSnapshotForm
 from explore.models import Snapshot
 from exports.views import start_export
-from google.cloud import tasks_v2
 from images.models import Image, Upload
 
 MAX_VOTES_PER_IMAGE = 3
@@ -41,17 +40,7 @@ class SnapshotCreateView(LoginRequiredMixin, StaffuserRequiredMixin, FormView):
         form = CreateSnapshotForm(request.POST)
 
         if form.is_valid():
-            # Create a client.
-            client = tasks_v2.CloudTasksClient()
-
-            # TODO(developer): Uncomment these lines and replace with your values.
-            project = settings.GCP_PROJECT_ID
-            queue = settings.EXPORT_QUEUE_NAME
-            location = settings.GCP_REGION
-
-            # Construct the fully qualified queue name.
-            parent = client.queue_path(project, location, queue)
-
+            # The export runs in-process; there is no Cloud Tasks queue behind it.
             payload = {"user": self.request.user.pk}
             start_date = form.cleaned_data["start_date"]
             if start_date:
@@ -66,31 +55,6 @@ class SnapshotCreateView(LoginRequiredMixin, StaffuserRequiredMixin, FormView):
                     payload["macrosites"].append(site.pk)
 
             start_export(payload)
-            # payload_json = json.dumps(payload, cls=DjangoJSONEncoder)
-
-            # The API expects a payload of type bytes.
-            # converted_payload = payload_json.encode()
-
-            # # Construct the request body.
-            # task = {
-            #     "app_engine_http_request": {  # Specify the type of request.
-            #         "http_method": tasks_v2.HttpMethod.POST,
-            #         "relative_uri": f"/exports/start/{settings.EXPORT_URL_SUFFIX}/",
-            #         "app_engine_routing": {
-            #             "service": settings.EXPORT_SERVICE_NAME,
-            #         },
-            #         "headers": {
-            #             "Content-Type": "application/json",
-            #         },
-            #         "body": converted_payload,
-            #     }
-            # }
-
-            # logging.info(f"Task details {task}")
-
-            # # Use the client to build and send the task.
-            # response = client.create_task(parent=parent, task=task)
-            # logging.info("Created task {}".format(response.name))
 
         return redirect("explore:data_snapshots")
 

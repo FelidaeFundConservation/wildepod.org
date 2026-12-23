@@ -45,9 +45,8 @@ category_rejected AS (
   LEFT JOIN annotator a ON a.id = icrb.annotator_id
   GROUP BY icrb.category_id
 ),
--- For each bounding box in the Category table, pick the highest voted category
-correct_category AS (
-  SELECT DISTINCT ON (cc.bounding_box_id)   -- PostgreSQL specific command
+category_votes AS (
+  SELECT
     cc.bounding_box_id,
     cc.category_id,
     cc.name,
@@ -55,7 +54,18 @@ correct_category AS (
   FROM category_created cc
   LEFT JOIN category_accepted ca USING (category_id)
   LEFT JOIN category_rejected cr USING (category_id)
-  ORDER BY cc.bounding_box_id, votes DESC
+),
+-- For each bounding box in the Category table, pick the highest voted category.
+-- ROW_NUMBER() rather than PostgreSQL's DISTINCT ON, so the query also runs on SQLite locally.
+correct_category AS (
+  SELECT bounding_box_id, category_id, name, votes
+  FROM (
+    SELECT
+      cv.*,
+      ROW_NUMBER() OVER (PARTITION BY cv.bounding_box_id ORDER BY cv.votes DESC) AS vote_rank
+    FROM category_votes cv
+  ) ranked_categories
+  WHERE vote_rank = 1
 ),
 -- Get species votes (created, accepted, rejected)
 species_created AS (
@@ -84,9 +94,8 @@ species_rejected AS (
   LEFT JOIN annotator a ON a.id = isrb.annotator_id
   GROUP BY isrb.species_id
 ),
--- Pick highest voted species per bounding box
-correct_species AS (
-  SELECT DISTINCT ON (sc.bounding_box_id)
+species_votes AS (
+  SELECT
     sc.bounding_box_id,
     sc.species_id,
     sc.name,
@@ -94,7 +103,17 @@ correct_species AS (
   FROM species_created sc
   LEFT JOIN species_accepted sa USING (species_id)
   LEFT JOIN species_rejected sr USING (species_id)
-  ORDER BY sc.bounding_box_id, votes DESC
+),
+-- Pick highest voted species per bounding box (ROW_NUMBER() for the same reason as above)
+correct_species AS (
+  SELECT bounding_box_id, species_id, name, votes
+  FROM (
+    SELECT
+      sv.*,
+      ROW_NUMBER() OVER (PARTITION BY sv.bounding_box_id ORDER BY sv.votes DESC) AS vote_rank
+    FROM species_votes sv
+  ) ranked_species
+  WHERE vote_rank = 1
 ),
 -- Get the image level aggregated counts via bounding boxes to the species data
 species_bounding_boxes AS (

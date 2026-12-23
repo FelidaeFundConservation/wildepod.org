@@ -17,6 +17,7 @@ import random
 from datetime import date, timedelta
 from pathlib import Path
 
+from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
@@ -167,6 +168,12 @@ class Command(BaseCommand):
                 # protecting anything.
                 user.set_password("wildepod-local-dev")
                 user.save()
+            # ACCOUNT_EMAIL_VERIFICATION is "mandatory", so without a verified address allauth
+            # sends every login to "Verify your E-mail" and nobody can sign in locally.
+            # Also covers a seeded account that already exists from an earlier run.
+            EmailAddress.objects.update_or_create(
+                email=email, defaults={"user": user, "verified": True, "primary": True}
+            )
             volunteers.append(user)
         self.stdout.write(f"Volunteers: {len(volunteers)} (password: wildepod-local-dev)")
         return volunteers

@@ -14,6 +14,7 @@ from django.db.models import Q
 from model_utils.models import TimeStampedModel
 from simple_history.models import HistoricalRecords
 
+from images.utils.dropbox_links import dropbox_folder_web_url
 from locations.models import CameraStation
 
 
@@ -161,6 +162,11 @@ class Upload(TimeStampedModel):
 
     def __str__(self):
         return self.dropbox_folder_name
+
+    @property
+    def dropbox_web_url(self):
+        """The upload's folder on dropbox.com, encoded so names with # or ? still open it."""
+        return dropbox_folder_web_url(self.dropbox_folder_path)
 
     class Meta:
         ordering = ("-created",)

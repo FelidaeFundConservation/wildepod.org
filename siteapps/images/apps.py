@@ -12,3 +12,4 @@ class ImagesConfig(AppConfig):
 
     def ready(self):
         import images.signals
+        import images.utils.dropbox_links  # noqa: F401 -- registers the DROPBOX_URL_PREFIX check

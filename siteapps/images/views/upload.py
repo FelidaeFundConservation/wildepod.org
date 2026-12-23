@@ -231,7 +231,6 @@ class UploadListView(LoginRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["dropbox_prefix"] = settings.DROPBOX_URL_PREFIX
 
         # Initialize upload image counts
         for upload in Upload.objects.filter(img_count=0):
@@ -321,7 +320,6 @@ class UploadDetailView(LoginRequiredMixin, DetailView):
         print(f"DEBUG user_image_count: {upload_obj.user_image_count}")
         print(f"DEBUG comments: {upload_obj.comments}")
         
-        context["dropbox_prefix"] = settings.DROPBOX_URL_PREFIX
         # Get valid annotations for this image
         images = upload_obj.images.all()
         paginator = Paginator(images, IMAGE_PAGINATION_LIMIT)
@@ -641,7 +639,6 @@ class FixUploadSetsView(StaffuserRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["dropbox_prefix"] = settings.DROPBOX_URL_PREFIX
         if self.request.user.is_staff or self.request.user.is_superuser:
             # Replace the blank strings in time error details
             context["uploads"] = Upload.objects.filter(

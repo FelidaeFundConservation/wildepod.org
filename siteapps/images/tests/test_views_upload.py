@@ -537,15 +537,6 @@ class TestUploadListView:
             # If it exists, it should indicate single page scenario
             assert len(response.context["page_range"]) <= 1 or not response.context["page_range"]
 
-    # get_context_data() Tests - Dropbox Prefix
-    # --------------------------------------------------------------------------
-    def test_context_includes_dropbox_prefix(self, client, user, upload):
-        """Test context includes dropbox_prefix setting"""
-        client.force_login(user)
-        response = client.get(reverse("images:list_uploads"))
-        
-        assert "dropbox_prefix" in response.context
-
     # get_context_data() Tests - Ordering
     # --------------------------------------------------------------------------
     def test_uploads_ordered_by_created_desc(self, client, user, camera_station):

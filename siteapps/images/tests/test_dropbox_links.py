@@ -78,6 +78,38 @@ class TestDropboxFolderWebUrl:
 
 
 @pytest.mark.django_db
+class TestUploadFolderButtons:
+    """A # or ? in a folder name must not cut the link short."""
+
+    FOLDER = "/2026-01-01 - park - cam #3?"
+    EXPECTED = PREFIX + "/2026-01-01%20-%20park%20-%20cam%20%233%3F"
+
+    def test_upload_dropbox_web_url(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        assert ImageFactory(upload__dropbox_folder_path=self.FOLDER).upload.dropbox_web_url == self.EXPECTED
+
+    def html_has_the_encoded_link(self, html):
+        return f'href="{escape(self.EXPECTED)}"' in html and 'cam #3?"' not in html
+
+    @pytest.mark.parametrize("processed", [False, True], ids=["processing tab", "complete tab"])
+    def test_upload_list_links_the_encoded_folder(self, processed, settings, staff_client):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        ImageFactory(upload__dropbox_folder_path=self.FOLDER, upload__upload_complete=True, upload__processed=processed)
+
+        html = staff_client.get(reverse("images:list_uploads")).content.decode()
+
+        assert self.html_has_the_encoded_link(html)
+
+    def test_upload_page_links_the_encoded_folder(self, settings, staff_client):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        upload = ImageFactory(upload__dropbox_folder_path=self.FOLDER).upload
+
+        html = staff_client.get(reverse("images:view_upload", args=[upload.id])).content.decode()
+
+        assert self.html_has_the_encoded_link(html)
+
+
+@pytest.mark.django_db
 class TestImageDropboxWebUrl:
     def test_uses_original_casing(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX

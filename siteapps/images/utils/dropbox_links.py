@@ -8,6 +8,7 @@
 from urllib.parse import quote
 
 from django.conf import settings
+from django.core.checks import Error, register
 
 FOLDER_PAGE = "dropbox.com/work/"
 FILE_PAGE = "dropbox.com/preview/"
@@ -29,3 +30,21 @@ def dropbox_folder_web_url(folder_path):
     """The dropbox.com page for a folder, such as an upload's, for someone signed in to the team account."""
     prefix = settings.DROPBOX_URL_PREFIX.rstrip("/")
     return f"{prefix}{quote('/' + folder_path.lstrip('/'))}"
+
+
+@register()
+def check_dropbox_url_prefix(app_configs, **kwargs):
+    """Fail migrate, check and runserver on a prefix the file links can't use, not link images to folders."""
+    prefix = settings.DROPBOX_URL_PREFIX
+    if prefix and FOLDER_PAGE not in prefix:
+        return [
+            Error(
+                f"DROPBOX_URL_PREFIX must be a {FOLDER_PAGE} URL, not {prefix!r}.",
+                hint=(
+                    f"Image links swap {FOLDER_PAGE} for {FILE_PAGE}; with any other prefix each image "
+                    "links to a folder named after the file, which Dropbox can't find."
+                ),
+                id="images.E001",
+            )
+        ]
+    return []

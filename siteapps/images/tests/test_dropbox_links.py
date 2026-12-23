@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from conftest_factories import ImageFactory
+from django.core.checks import run_checks
 from django.urls import reverse
 from images.utils.dropbox_links import dropbox_file_web_url, dropbox_folder_web_url
 from PIL import Image as PILImage
@@ -44,6 +45,25 @@ class TestDropboxFileWebUrl:
     def test_trailing_slash_on_the_prefix_is_not_doubled(self, settings):
         settings.DROPBOX_URL_PREFIX = PREFIX + "/"
         assert dropbox_file_web_url(DISPLAY_PATH) == EXPECTED_URL
+
+
+class TestDropboxUrlPrefixCheck:
+    """A prefix the file links can't use fails migrate and check (so the deploy), not silently every image link."""
+
+    def errors(self):
+        return [m for m in run_checks() if m.id == "images.E001"]
+
+    def test_team_folder_prefix_passes(self, settings):
+        settings.DROPBOX_URL_PREFIX = PREFIX
+        assert self.errors() == []
+
+    def test_personal_folder_prefix_fails(self, settings):
+        settings.DROPBOX_URL_PREFIX = "https://www.dropbox.com/home/Apps/wildepod_bhutan"
+        assert len(self.errors()) == 1
+
+    def test_no_prefix_is_left_alone(self, settings):
+        settings.DROPBOX_URL_PREFIX = ""
+        assert self.errors() == []
 
 
 class TestDropboxFolderWebUrl:

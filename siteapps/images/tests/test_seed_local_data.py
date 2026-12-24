@@ -10,7 +10,7 @@ from allauth.account.models import EmailAddress
 from django.core.management import call_command
 from django.urls import reverse
 
-SEEDED_EMAILS = {"ana@wildepod.local", "ben@wildepod.local", "bobcat@wildepod.local", "dana@wildepod.local"}
+SEEDED_EMAILS = {"puma@wildepod.local", "coyote@wildepod.local", "bobcat@wildepod.local", "fox@wildepod.local"}
 
 
 @pytest.mark.django_db
@@ -23,7 +23,7 @@ def test_seeded_accounts_can_sign_in(client, settings, tmp_path):
     verified = set(EmailAddress.objects.filter(verified=True, primary=True).values_list("email", flat=True))
     assert SEEDED_EMAILS <= verified
 
-    response = client.post(reverse("account_login"), {"login": "ana@wildepod.local", "password": "wildepod-local-dev"})
+    response = client.post(reverse("account_login"), {"login": "puma@wildepod.local", "password": "wildepod-local-dev"})
     assert response.status_code == 302
     assert response.url != reverse("account_email_verification_sent")
 
@@ -32,12 +32,12 @@ def test_seeded_accounts_can_sign_in(client, settings, tmp_path):
 def test_seed_verifies_an_existing_seeded_account(settings, tmp_path, django_user_model):
     """A seeded account that already exists, unverified, gets a verified address."""
     settings.MEDIA_ROOT = str(tmp_path)
-    user = django_user_model.objects.create_user(email="ana@wildepod.local", password="x", name="Ana Ramirez")
-    EmailAddress.objects.update_or_create(email="ana@wildepod.local", defaults={"user": user, "verified": False})
+    user = django_user_model.objects.create_user(email="puma@wildepod.local", password="x", name="Puma")
+    EmailAddress.objects.update_or_create(email="puma@wildepod.local", defaults={"user": user, "verified": False})
 
     call_command("seed_local_data", "--images", "1", "--stations", "1")
 
-    assert EmailAddress.objects.get(email="ana@wildepod.local").verified
+    assert EmailAddress.objects.get(email="puma@wildepod.local").verified
 
 
 @pytest.mark.django_db

@@ -142,10 +142,10 @@ class Command(BaseCommand):
 
     def _create_volunteers(self):
         people = [
-            ("Ana Ramirez", "ana@wildepod.local", False, False),
-            ("Ben Okafor", "ben@wildepod.local", False, False),
+            ("Puma", "puma@wildepod.local", False, False),
+            ("Coyote", "coyote@wildepod.local", False, False),
             ("Bobcat", "bobcat@wildepod.local", True, False),
-            ("Dana Whitfield", "dana@wildepod.local", False, True),
+            ("Fox", "fox@wildepod.local", False, True),
         ]
         volunteers = []
         for name, email, is_staff, is_expert in people:

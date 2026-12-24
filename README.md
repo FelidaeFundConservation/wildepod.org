@@ -19,8 +19,6 @@ annotators confirm the results.
   - [Changing models](#changing-models)
 - [Running against the cloud services](#running-against-the-cloud-services)
 - [Deployment](#deployment)
-  - [Setting up a new GCP project](#setting-up-a-new-gcp-project)
-  - [Deploying a new species detection model](#deploying-a-new-species-detection-model)
 - [How it works](#how-it-works)
 - [License](#license)
 
@@ -70,7 +68,7 @@ annotation and search pages have something to show.
    uv run manage.py runserver
    ```
 
-5. Open http://127.0.0.1:8000 and log in as `ana@wildepod.local` with the password `wildepod-local-dev`.
+5. Open http://127.0.0.1:8000 and log in as `puma@wildepod.local` with the password `wildepod-local-dev`.
 
 `manage.py` uses `config.settings.local` unless you pass `--settings` or set `DJANGO_SETTINGS_MODULE`. If
 you have that variable set for another environment, unset it before running these commands.
@@ -81,10 +79,10 @@ All of them use the password `wildepod-local-dev`:
 
 | Email | Role |
 | --- | --- |
-| `ana@wildepod.local` | volunteer |
-| `ben@wildepod.local` | volunteer |
+| `puma@wildepod.local` | volunteer |
+| `coyote@wildepod.local` | volunteer |
 | `bobcat@wildepod.local` | staff |
-| `dana@wildepod.local` | expert |
+| `fox@wildepod.local` | expert |
 
 To use the Django admin at `/admin/` with full permissions, create a superuser with
 `uv run manage.py createsuperuser`.
@@ -131,16 +129,15 @@ To reset everything, delete `db.sqlite3`, `media/` and `local_uploads/`, then ru
 | Database | SQLite, `db.sqlite3` | Cloud SQL (PostgreSQL) |
 | Uploads | folders under `local_uploads/` | Dropbox |
 | Detection | a fake detector | MegaDetector and the species model |
+| Images | generated placeholders and your own uploads | camera-trap photos |
 | Thumbnails | `media/` | Cloud Storage |
 | Annotation queues | in memory, reset when the server restarts | Datastore |
 | Email | printed in the server log | Mailgun |
 | Maps | an error message, unless you add a key | Google Maps |
 
-- **The fake detector doesn't look at the pictures.** It picks a result from each file's content, so the
-  same file always gets the same one, and a folder gets a mix of blanks, animals, people and vehicles. Its
-  boxes are made by a bot named `FakeDetector`. The real models can't be used with these settings, because
-  they fetch each thumbnail by URL and local thumbnails aren't public.
-- **Seeded images are generated placeholders,** not camera-trap photos.
+- **The fake detector doesn't look at the pictures.** It makes up detections from each file's content, so the
+  same file always gets the same ones. The real models can't be used here, because they fetch each
+  thumbnail by URL and local thumbnails aren't public.
 - **Maps need a Google Maps key.** Without one, the Explore map and the map in an upload's details say
   "Oops! Something went wrong". To use them, set `GOOGLE_MAPS_API_KEY` in `.env`.
 - **Uploads can use the staging Dropbox instead.** Set `UPLOAD_SOURCE=dropbox` and the
@@ -195,8 +192,8 @@ uv run manage.py migrate
 
 ## Running against the cloud services
 
-With `config.settings.staging`, the server runs on your machine but uses the project's cloud services. Use
-it for what the local setup can't do, such as running the real models.
+Most work doesn't need this. With `config.settings.staging`, the server runs on your machine but uses the
+project's cloud services, for what the local setup can't do, such as running the real models.
 
 > **Warning:** this works on real data. Staging has its own database and Dropbox app, but its thumbnails
 > are in the production bucket.
@@ -247,102 +244,33 @@ See [CONFIGURATION.md](CONFIGURATION.md) for where each setting and secret is ke
 
 ## Deployment
 
-| Environment | How it is deployed |
+GitHub Actions does the deploying:
+
+| Environment | When it deploys |
 | --- | --- |
-| staging | Automatically, on every merge to `main` |
-| prod, bhutan | By hand, with the **Deploy to Prod / Bhutan** workflow in GitHub Actions |
-| your own | With `deploy_custom.sh` |
+| staging | On every merge to `main` |
+| prod, bhutan | When someone runs the **Deploy to Prod / Bhutan** workflow |
 
-The workflows compile the styles, collect the static files, deploy to App Engine and run the migrations.
-The production one can also do a dry run, skip the migrations, or deploy without sending traffic to the
-new version.
-
-To create your own environment, with its own name and settings:
-
-```bash
-./deploy_custom.sh <your-name>-dev --use-existing-db --db-instance <YOUR-DB-INSTANCE> --full
-./post_deploy_setup.sh <your-name>-dev
-```
-
-[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) covers all of this in detail, and
-[QUICK_REFERENCE.md](QUICK_REFERENCE.md) lists the common commands.
-
-### Setting up a new GCP project
-
-`./deploy_gcp.sh <environment> --full` sets up the database and deploys the app. It also writes a new
-`.github/workflows/deploy-<environment>.yml`, so check that file before committing it. These parts are set
-up separately:
-
-1. Deploy the MegaDetector and species detection services, which run apart from App Engine.
-2. Create the Cloud Storage buckets, with fine-grained permissions.
-3. Create the Dropbox apps and their tokens.
-4. Add the settings to Secret Manager, as listed in [CONFIGURATION.md](CONFIGURATION.md), and give the App
-   Engine app the "Secret Manager Secret Accessor" role.
-
-### Deploying a new species detection model
-
-> These steps were written in early 2024 for the YOLOv5 model, so the Google Cloud console may look
-> different now.
-
-1. Put the trained `.pt` file in a folder with the function's `main.py`
-   ([source](https://github.com/FelidaeFundConservation/wildepod.org/pull/240#issue-2080609231)) and this
-   `requirements.txt`:
-
-   ```
-   yolov5==7.0.13
-   functions-framework==3.5.0
-   dill==0.3.7
-   Pillow==9.0.1
-   ```
-
-2. In `main.py`, change the file name in `yolov5.load(FILE_NAME)` to the new `.pt` file.
-3. Compress the files into a `.zip`.
-4. In the Google Cloud console, open Cloud Functions, choose the species detector function and click
-   **Edit**.
-5. Leave the Configuration page as it is and click **Next**.
-6. On the Code page, set Source code to **ZIP Upload** and choose the bucket the function already uses. It
-   is under `gcf-v2-sources-...`, in the `wildepod-species-detector-...` folder that already has a
-   `function-source.zip`.
-7. Upload the `.zip` and click **Deploy**.
-
-The build can take a while, and the console may show an error until it finishes. If the error is still
-there after 20 minutes, check the logs.
+Both workflows compile the styles, collect the static files, deploy to App Engine and run the migrations.
+The production one can also do a dry run, skip the migrations, or deploy without sending traffic to the new
+version. The workflows are in [.github/workflows](.github/workflows), and
+[CONFIGURATION.md](CONFIGURATION.md) describes the main variables and secrets they use.
 
 ---
 
 ## How it works
 
-- [ANNOTATION_PIPELINE.md](ANNOTATION_PIPELINE.md): how annotations are submitted, stored and turned into
-  image flags
-- [VOTING_LOGIC.md](VOTING_LOGIC.md): how votes decide whether an annotation is accepted
-- [CONFIGURATION.md](CONFIGURATION.md): settings and secrets
-
-The flowcharts below give an overview. They date from 2024, so where they differ from the documents above
-or the code, trust those instead.
-
-### Image queue
-
-How images are gathered and shown to annotators.
-
-![Flowchart of the image queue](https://github.com/FelidaeFundConservation/wildepod.org/assets/78624502/0b860b23-459c-4586-9af4-7b490b0a126a)
-
-### Loading an image
-
-What is calculated and retrieved for an image that is about to be annotated.
-
-![Flowchart of loading an image](https://github.com/FelidaeFundConservation/wildepod.org/assets/78624502/377f10a0-a711-4a1f-9c80-f6cb098b6b8d)
-
-### Saving annotations
-
-How annotations are saved and updated.
-
-![Flowchart of saving annotations](https://github.com/FelidaeFundConservation/wildepod.org/assets/78624502/4ad75091-5e05-46e7-8feb-8707afc14524)
-
-### Processing an upload
-
-How uploads are created and processed.
-
-![Flowchart of processing an upload](https://github.com/FelidaeFundConservation/wildepod.org/assets/78624502/ef0bf6e4-8647-4990-96ab-28c76c4fca69)
+1. **Upload.** A volunteer creates an upload for a camera station, adds the images and marks it complete. A
+   background thread imports them: it makes thumbnails, reads each photo's capture time and position, and
+   runs the detection models.
+   ([upload.py](siteapps/images/processors/upload.py), [image.py](siteapps/images/processors/image.py))
+2. **Queue.** Annotators are served images that still need work, from a queue prepared in advance if there
+   is one, or else from a new search of the database.
+   ([views/annotation.py](siteapps/images/views/annotation.py))
+3. **Annotation.** Each annotator's changes to the boxes, species and activities count as votes.
+   [ANNOTATION_PIPELINE.md](ANNOTATION_PIPELINE.md) follows a submission through the code.
+4. **Consensus.** Votes decide whether each annotation is accepted, and staff and expert votes count for
+   more. [VOTING_LOGIC.md](VOTING_LOGIC.md) has the rules.
 
 ---
 

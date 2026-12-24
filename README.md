@@ -26,8 +26,8 @@ annotators confirm the results.
 
 ## Local setup
 
-WildePod runs entirely on your machine with `config.settings.local`: no Google Cloud login, no Dropbox
-account and no access to real data. One command fills a SQLite database with sample data, so the upload,
+Run a WildePod demo locally with `config.settings.local`. You don't need a Google Cloud login, a Dropbox
+account or access to real data. One command fills a SQLite database with sample data, so the upload,
 annotation and search pages have something to show.
 
 ### First-time setup
@@ -97,8 +97,8 @@ Locally, uploads come from a folder instead of Dropbox:
 3. Tick the box and submit. The images are imported in the background: thumbnails go to `media/`, the
    capture time and GPS position are read from each photo's EXIF, and each image gets detections.
 
-The import stops if the server restarts, which it does whenever you save a code change. To finish it, log
-in as `bobcat@wildepod.local` and use **Resume Processing** on the upload list.
+> **Note:** The import stops if the server restarts. To finish it, log in as `bobcat@wildepod.local` and use
+> **Resume Processing** on the upload list.
 
 A photo that is already imported is skipped, and one that can't be read is kept without a thumbnail. The
 server log says which.
@@ -278,4 +278,4 @@ version. The workflows are in [.github/workflows](.github/workflows), and
 
 ## License
 
-MIT with the Commons Clause, which does not allow selling the software. See [LICENSE](LICENSE).
+MIT with the Commons Clause. See [LICENSE](LICENSE).

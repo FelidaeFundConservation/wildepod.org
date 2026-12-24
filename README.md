@@ -6,6 +6,7 @@ annotators confirm the results.
 
 ## Table of Contents
 
+- [How it works](#how-it-works)
 - [Local setup](#local-setup)
   - [First-time setup](#first-time-setup)
   - [Seeded logins](#seeded-logins)
@@ -19,8 +20,23 @@ annotators confirm the results.
   - [Changing models](#changing-models)
 - [Running against the cloud services](#running-against-the-cloud-services)
 - [Deployment](#deployment)
-- [How it works](#how-it-works)
 - [License](#license)
+
+---
+
+## How it works
+
+1. **Upload.** A volunteer creates an upload for a camera station, adds the images and marks it complete. The
+   site then imports them in the background and runs the detection models.
+   See [UPLOAD_PIPELINE.md](UPLOAD_PIPELINE.md).
+2. **Queue.** Annotators are served the images that still need work.
+   See [QUEUE_LOGIC.md](QUEUE_LOGIC.md).
+3. **Annotation.** Each annotator's changes to the boxes, species and activities count as votes.
+   See [ANNOTATION_PIPELINE.md](ANNOTATION_PIPELINE.md).
+4. **Voting.** Votes decide whether each annotation is accepted, and staff and expert votes count for more.
+   See [VOTING_LOGIC.md](VOTING_LOGIC.md).
+
+Each of these docs starts with a flowchart.
 
 ---
 
@@ -257,22 +273,6 @@ version. The workflows are in [.github/workflows](.github/workflows), and
 [CONFIGURATION.md](CONFIGURATION.md) describes the main variables and secrets they use. See
 [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for the options and for deploying to prod by hand, and
 [QUICK_REFERENCE.md](QUICK_REFERENCE.md) for reading logs and managing the database.
-
----
-
-## How it works
-
-1. **Upload.** A volunteer creates an upload for a camera station, adds the images and marks it complete. A
-   background thread imports them: it makes thumbnails, reads each photo's capture time and position, and
-   runs the detection models.
-   ([upload.py](siteapps/images/processors/upload.py), [image.py](siteapps/images/processors/image.py))
-2. **Queue.** Annotators are served images that still need work, from a queue prepared in advance if there
-   is one, or else from a new search of the database.
-   ([views/annotation.py](siteapps/images/views/annotation.py))
-3. **Annotation.** Each annotator's changes to the boxes, species and activities count as votes.
-   [ANNOTATION_PIPELINE.md](ANNOTATION_PIPELINE.md) follows a submission through the code.
-4. **Consensus.** Votes decide whether each annotation is accepted, and staff and expert votes count for
-   more. [VOTING_LOGIC.md](VOTING_LOGIC.md) has the rules.
 
 ---
 

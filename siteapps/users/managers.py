@@ -4,7 +4,6 @@
 # LICENSE file in the root directory of this source tree.
 
 import logging
-from smtplib import SMTPException
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -16,7 +15,7 @@ from django.utils.translation import gettext_lazy as _
 
 
 def send_welcome_email(user, password_generated):
-    """Send welcome email to user"""
+    """Send welcome email to user. Returns True if the email was handed to the mail server, False if not."""
     logging.info("Sending welcome email..")
     is_staging = "staging" in settings.WSGI_APPLICATION
     is_bhutan = "bhutan" in settings.WSGI_APPLICATION
@@ -39,9 +38,15 @@ def send_welcome_email(user, password_generated):
             html_message=html_message,
             fail_silently=False,
         )
-        logging.info(f"Welcome email sent successfully! Result - {result}")
-    except SMTPException as e:
+    except OSError as e:
+        # SMTPException is an OSError, as are connection failures such as a refused or dropped connection
         logging.error(f"Error sending welcome email. Error msg - {e}")
+        return False
+    if not result:
+        logging.error("Error sending welcome email. The mail server did not accept it")
+        return False
+    logging.info(f"Welcome email sent successfully! Result - {result}")
+    return True
 
 
 # Code copied from https://testdriven.io/blog/django-custom-user-model/

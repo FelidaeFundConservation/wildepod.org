@@ -4,8 +4,9 @@ of truth for vote-derived validity on Category, Species, Activity (and the
 cascade input for BoundingBox).
 """
 import pytest
-from images.models import Annotator, BoundingBox, Category, Species, SpeciesName
+from images.models import Annotator, Bot, BoundingBox, Category, Species, SpeciesName
 from siteapps.images.processors.annotation import (
+    _is_model_annotator,
     _is_staff_or_expert,
     _weight,
     compute_validity,
@@ -140,6 +141,97 @@ class TestComputeValidityDisplayMode:
         result = compute_validity(cat)
         assert result.score == 6
         assert result.staff_accept_count == 1
+
+
+class TestComputeValidityInvalidRule:
+    """INVALID when more weight is against than for, or when people at least cancel out a model's suggestion."""
+
+    @pytest.fixture
+    def megadetector(self, db):
+        bot = Bot.objects.create(name="MegaDetector", version="v5a.0.0")
+        return Annotator.objects.create(type="bot", bot=bot)
+
+    @pytest.fixture
+    def model_category(self, megadetector, image):
+        bbox = BoundingBox.objects.create(
+            image=image, x=0.1, y=0.1, w=0.5, h=0.5, confidence=0.95, created_by=megadetector
+        )
+        return Category.objects.create(bounding_box=bbox, name="animal", confidence=0.95, created_by=megadetector)
+
+    def test_is_model_annotator(self, db, megadetector, make_annotator):
+        assert _is_model_annotator(megadetector) is True
+        assert _is_model_annotator(make_annotator(is_bot=True, automation_criteria="single_human")) is False
+        assert _is_model_annotator(make_annotator(name="person")) is False
+        assert _is_model_annotator(make_annotator(staff=True)) is False
+        assert _is_model_annotator(None) is False
+
+    def test_person_vs_one_reject_is_a_tie(self, category_with_creator, make_annotator):
+        cat, _ = category_with_creator
+        cat.rejected_by.add(make_annotator(name="r"))
+        result = compute_validity(cat)
+        assert result.score == 0
+        assert result.validity == "UNCERTAIN"
+
+    def test_person_vs_two_rejects_is_invalid(self, category_with_creator, make_annotator):
+        cat, _ = category_with_creator
+        cat.rejected_by.add(make_annotator(name="r1"), make_annotator(name="r2"))
+        result = compute_validity(cat)
+        assert result.score == -1
+        assert result.validity == "INVALID"
+
+    def test_two_for_three_against_is_invalid(self, category_with_creator, make_annotator):
+        cat, _ = category_with_creator
+        cat.accepted_by.add(make_annotator(name="a"))
+        cat.rejected_by.add(*[make_annotator(name=f"r{i}") for i in range(3)])
+        result = compute_validity(cat)
+        assert result.score == -1
+        assert result.validity == "INVALID"
+
+    def test_two_for_one_against_stays_uncertain(self, category_with_creator, make_annotator):
+        cat, _ = category_with_creator
+        cat.accepted_by.add(make_annotator(name="a"))
+        cat.rejected_by.add(make_annotator(name="r"))
+        result = compute_validity(cat)
+        assert result.score == 1
+        assert result.validity == "UNCERTAIN"
+
+    def test_model_suggestion_alone_is_uncertain(self, model_category):
+        result = compute_validity(model_category)
+        assert result.score == 1
+        assert result.validity == "UNCERTAIN"
+
+    def test_model_suggestion_one_accept_is_valid(self, model_category, make_annotator):
+        model_category.accepted_by.add(make_annotator(name="a"))
+        assert compute_validity(model_category).validity == "VALID"
+
+    def test_model_suggestion_one_reject_is_invalid(self, model_category, make_annotator):
+        model_category.rejected_by.add(make_annotator(name="r"))
+        result = compute_validity(model_category)
+        assert result.score == 0
+        assert result.validity == "INVALID"
+
+    def test_model_suggestion_one_accept_one_reject_stays_uncertain(self, model_category, make_annotator):
+        model_category.accepted_by.add(make_annotator(name="a"))
+        model_category.rejected_by.add(make_annotator(name="r"))
+        result = compute_validity(model_category)
+        assert result.score == 1
+        assert result.validity == "UNCERTAIN"
+
+    def test_model_species_one_reject_is_invalid(self, megadetector, image, make_annotator):
+        bbox = BoundingBox.objects.create(image=image, x=0.1, y=0.1, w=0.5, h=0.5, created_by=megadetector)
+        name = SpeciesName.objects.create(name="Bobcat", scientific_name="Lynx rufus", species_group="WILD")
+        species = Species.objects.create(bounding_box=bbox, name=name, created_by=megadetector)
+        species.rejected_by.add(make_annotator(name="r"))
+        assert compute_validity(species).validity == "INVALID"
+
+    def test_automation_annotator_is_not_treated_as_a_model(self, image, make_annotator):
+        automation = make_annotator(is_bot=True, automation_criteria="single_human")
+        bbox = BoundingBox.objects.create(image=image, x=0.1, y=0.1, w=0.5, h=0.5, created_by=automation)
+        cat = Category.objects.create(bounding_box=bbox, name="person", created_by=automation)
+        cat.rejected_by.add(make_annotator(name="r"))
+        result = compute_validity(cat)
+        assert result.score == 4  # automation weight 5 - 1
+        assert result.validity == "VALID"
 
 
 class TestComputeValidityVoteTimeMode:

@@ -1280,9 +1280,10 @@ def species_inference_current(image, context):
         image.species_ai_detections = run_model_inference(image, species=True)
         image.save()
 
-    # Convert the string representation to an actual list
+    # Convert the string representation to an actual list. An image that never had species
+    # inference holds None, which the page would write into its script as an undefined name.
     try:
-        context["species_detections"] = literal_eval(str(image.species_ai_detections))
+        context["species_detections"] = literal_eval(str(image.species_ai_detections)) or []
     except Exception as e:
         logging.error(f"Error reading species detections: {e}")
         context["species_detections"] = []

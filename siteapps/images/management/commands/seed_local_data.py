@@ -22,8 +22,19 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.utils import timezone
-from images.models import Annotator, Bot, BoundingBox, CameraStationAction, Category, Image, SpeciesName, Upload
-from images.models.annotation import ActivityType
+from explore.models import Snapshot
+from images.models import (
+    Annotator,
+    Bot,
+    BoundingBox,
+    CameraStationAction,
+    Category,
+    Image,
+    ImageQueue,
+    SpeciesName,
+    Upload,
+)
+from images.models.annotation import ActivityType, AnnotationCounter
 from images.utils.local_folder_client import LocalFolderClient
 from locations.models import Area, CameraStation, County, Grid, MacroSite, MicroSite
 from PIL import Image as PILImage
@@ -43,6 +54,8 @@ SPECIES = [
     ("Domestic Dog", "Canis familiaris", "DOMESTIC"),
     ("Human", "Homo sapiens", "HUMAN"),
 ]
+
+WILD_SPECIES = [common for common, _, group in SPECIES if group == "WILD"]
 
 ANIMAL_ACTIVITIES = ["Walking", "Running", "Resting", "Foraging", "Scent Marking", "Vocalizing"]
 HUMAN_ACTIVITIES = ["Hiking", "Cycling", "Dog Walking", "Hunting", "Vehicle"]
@@ -77,10 +90,11 @@ class Command(BaseCommand):
         image_count = options["images"]
         station_count = options["stations"]
 
-        if options["flush"]:
-            self._flush()
-
+        # The flush is inside the transaction so that a failure leaves the old data in place.
         with transaction.atomic():
+            if options["flush"]:
+                self._flush()
+
             species_names = self._create_species()
             self._create_activity_types()
             volunteers = self._create_volunteers()
@@ -105,6 +119,8 @@ class Command(BaseCommand):
 
     def _flush(self):
         self.stdout.write("Flushing ALL images, uploads, bounding boxes and locations from the local database...")
+        # Queues hold only images, and the ones someone has annotated from protect their Annotator.
+        ImageQueue.objects.all().delete()
         BoundingBox.objects.all().delete()
         Image.objects.all().delete()
         Upload.objects.all().delete()
@@ -115,10 +131,12 @@ class Command(BaseCommand):
         Area.objects.all().delete()
         Grid.objects.all().delete()
 
-        # Annotator.human is a PROTECT foreign key, so any seeded user who has
-        # actually annotated something has an Annotator row that blocks the delete
-        # below. Clear those first, otherwise a second --flush raises ProtectedError.
+        # PROTECT foreign keys block deleting a seeded user who has used the site: their
+        # Annotator, the daily counts that point at it, and any data snapshots they made.
+        # Clear those first, otherwise --flush raises ProtectedError.
         seeded_users = User.objects.filter(email__endswith="@wildepod.local").exclude(is_superuser=True)
+        Snapshot.objects.filter(volunteer__in=seeded_users).delete()
+        AnnotationCounter.objects.filter(annotator__human__in=seeded_users).delete()
         Annotator.objects.filter(human__in=seeded_users).delete()
         seeded_users.delete()
 
@@ -142,10 +160,10 @@ class Command(BaseCommand):
 
     def _create_volunteers(self):
         people = [
-            ("Ana Ramirez", "ana@wildepod.local", False, False),
-            ("Ben Okafor", "ben@wildepod.local", False, False),
-            ("Chris Lindqvist", "chris@wildepod.local", True, False),
-            ("Dana Whitfield", "dana@wildepod.local", False, True),
+            ("Puma", "puma@wildepod.local", False, False),
+            ("Coyote", "coyote@wildepod.local", False, False),
+            ("Bobcat", "bobcat@wildepod.local", True, False),
+            ("Fox", "fox@wildepod.local", False, True),
         ]
         volunteers = []
         for name, email, is_staff, is_expert in people:
@@ -160,13 +178,11 @@ class Command(BaseCommand):
                 },
             )
             if created:
-                # A shared, committed password is deliberate here, and is not the pattern
-                # #534 removes. That change concerns a *superuser* password baked into
-                # local_setup.sh. These are throwaway volunteer accounts, created only on
-                # a SQLite database (handle() refuses any other backend) and holding only
-                # synthetic data. The README documents this value so a new developer can
-                # log in; randomising or env-gating it would add setup friction without
-                # protecting anything.
+                # A shared, committed password is deliberate here. These are throwaway
+                # accounts, none of them a superuser, created only on a SQLite database
+                # (handle() refuses any other backend) and holding only synthetic data. The
+                # README documents this value so a new developer can log in; randomising or
+                # env-gating it would add setup friction without protecting anything.
                 user.set_password("wildepod-local-dev")
                 user.save()
             # ACCOUNT_EMAIL_VERIFICATION is "mandatory", so without a verified address allauth
@@ -267,6 +283,7 @@ class Command(BaseCommand):
             station = upload.camera_station
             label = f"{station.station_id}"
             thumb = self._make_placeholder(i, label)
+            suggested_species = random.choice(WILD_SPECIES)
 
             image = Image.objects.create(
                 upload=upload,
@@ -280,6 +297,11 @@ class Command(BaseCommand):
                 thumbnail_gcloud_path=thumb,
                 latitude=station.latitude,
                 longitude=station.longitude,
+                # What an upload leaves behind once the models have run. Without processed, the
+                # image can never complete a pipeline however many people annotate it.
+                processed=True,
+                species_ai_detections=str([suggested_species]),
+                has_cats=suggested_species == "Bobcat",
                 # Flags that make the image eligible for the species annotation queue.
                 # use_precomputed_flags marks the image as preprocessed; without it
                 # species_pipeline_query() filters the image out entirely.

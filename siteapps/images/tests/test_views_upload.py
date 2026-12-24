@@ -19,7 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from images.forms import UploadForm
-from images.models import CameraStationAction, TimeCorrection, Upload
+from images.models import Annotator, BoundingBox, CameraStationAction, TimeCorrection, Upload
 from images.tests.dropbox_stub import FakeDropbox
 from images.views.upload import (
     UploadCompleteView,
@@ -729,6 +729,26 @@ class TestUploadDetailView:
         response = client.get(reverse("images:view_upload", args=[upload_with_images.id]))
         
         assert response.status_code == 200
+
+    def test_detail_view_script_can_draw_the_boxes(self, client, user, upload_with_images):
+        """The page's script must not stop before it draws the boxes.
+
+        createCategoryWidget() only accepts the annotation page's JSON and raised on this page's
+        list of names. A box with no category used to leave the confidence value empty, which is
+        a syntax error.
+        """
+        annotator = Annotator.objects.create(type="human", human=user)
+        bbox = BoundingBox.objects.create(
+            image=upload_with_images.images.first(), x=0.1, y=0.1, w=0.2, h=0.2, created_by=annotator
+        )
+
+        client.force_login(user)
+        page = client.get(reverse("images:view_upload", args=[upload_with_images.id])).content.decode()
+
+        assert f'"id": "{bbox.id}"' in page
+        assert '"confidence": 0,' in page
+        assert "renderBoundingBoxes(" in page
+        assert "createCategoryWidget" not in page
 
 
 # UploadDeleteView Tests

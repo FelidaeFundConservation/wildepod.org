@@ -67,3 +67,55 @@ def test_seeded_pending_uploads_can_be_finalized_locally(settings, tmp_path):
 
     upload.refresh_from_db()
     assert upload.processed is True
+
+
+@pytest.mark.django_db
+def test_flush_after_seeded_users_have_used_the_site(settings, tmp_path, django_user_model):
+    """--flush works once seeded users have queues, annotation counts and snapshots, and spares superusers."""
+    from explore.models import Snapshot
+    from images.models import Annotator, Image, ImageQueue
+    from images.models.annotation import AnnotationCounter
+
+    settings.MEDIA_ROOT = str(tmp_path / "media")
+    settings.LOCAL_UPLOADS_ROOT = str(tmp_path / "uploads")
+
+    call_command("seed_local_data", "--images", "2", "--stations", "1")
+
+    admin = django_user_model.objects.create_superuser(email="admin@wildepod.local", password="x", name="Admin")
+    puma = django_user_model.objects.get(email="puma@wildepod.local")
+    for user in (puma, admin):
+        annotator = Annotator.objects.create(type="human", human=user)
+        ImageQueue.objects.create(assigned_to=annotator).images.set(Image.objects.all())
+        AnnotationCounter.objects.create(
+            annotator=annotator, annotation_type="species", annotation_count=1, image_count=1
+        )
+        Snapshot.objects.create(volunteer=user)
+
+    call_command("seed_local_data", "--flush", "--images", "3", "--stations", "1")
+
+    assert Image.objects.count() == 3
+    assert not ImageQueue.objects.exists()
+    assert not django_user_model.objects.filter(pk=puma.pk).exists()
+    assert SEEDED_EMAILS <= set(django_user_model.objects.values_list("email", flat=True))
+    assert django_user_model.objects.filter(pk=admin.pk).exists()
+    assert AnnotationCounter.objects.get().annotator.human == admin
+    assert Snapshot.objects.get().volunteer == admin
+
+
+@pytest.mark.django_db
+def test_failed_flush_keeps_the_old_data(settings, tmp_path):
+    """If reseeding fails, the flush is undone rather than leaving an empty database."""
+    from unittest.mock import patch
+
+    from images.models import Image
+
+    settings.MEDIA_ROOT = str(tmp_path / "media")
+    settings.LOCAL_UPLOADS_ROOT = str(tmp_path / "uploads")
+
+    call_command("seed_local_data", "--images", "2", "--stations", "1")
+
+    create_images = "images.management.commands.seed_local_data.Command._create_images"
+    with patch(create_images, side_effect=RuntimeError), pytest.raises(RuntimeError):
+        call_command("seed_local_data", "--flush")
+
+    assert Image.objects.count() == 2

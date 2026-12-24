@@ -69,18 +69,44 @@ migrations and you didn't pass `--migrate`. Unlike the workflow, it runs the mig
 
 ## GitHub Actions access to GCP
 
-The workflows sign in with a service account key. This is already set up, so you only need these steps to
-replace the account or its key.
+The workflows sign in with a service account key. This is already set up. To replace only the key, use the
+account that is already there and follow steps 2 and 3.
+
+To replace the account, follow all three steps. First list the roles the current account has, and give the new
+one any that are missing below:
+
+```bash
+gcloud projects get-iam-policy <YOUR-PROJECT-ID> \
+    --flatten="bindings[].members" \
+    --filter="bindings.members:<CURRENT-ACCOUNT-EMAIL>" \
+    --format="value(bindings.role)"
+```
+
+The App Engine, Cloud Build, Storage and Service Account User roles are the ones
+[Google lists for deploying](https://cloud.google.com/appengine/docs/standard/roles).
 
 1. **Create Service Account and Assign IAM Roles:**
 ```bash
 gcloud iam service-accounts create github-deployer \
     --display-name="GitHub Actions Deployer"
 
-# App Engine deployment permission:
+# App Engine permission to deploy a new version:
 gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
     --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
     --role="roles/appengine.deployer"
+
+# App Engine permission to send traffic to it:
+gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
+    --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
+    --role="roles/appengine.serviceAdmin"
+
+# Cloud Build and Storage permissions (gcloud app deploy uploads the code and builds it):
+gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
+    --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
+    --role="roles/cloudbuild.builds.editor"
+gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
+    --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
+    --role="roles/storage.objectAdmin"
 
 # Cloud SQL Auth Proxy permission (required for database migrations in workflows):
 gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
@@ -97,7 +123,7 @@ gcloud projects add-iam-policy-binding <YOUR-PROJECT-ID> \
     --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
     --role="roles/run.developer"
 
-# Service Account User permission (allows GitHub deployer to execute Cloud Run jobs as the runtime service account):
+# Service Account User permission (required to deploy to App Engine, and to run Cloud Run jobs, as the runtime service account):
 gcloud iam service-accounts add-iam-policy-binding <YOUR-PROJECT-ID>@appspot.gserviceaccount.com \
     --member="serviceAccount:github-deployer@<YOUR-PROJECT-ID>.iam.gserviceaccount.com" \
     --role="roles/iam.serviceAccountUser"
@@ -211,13 +237,8 @@ In `.github/workflows/deploy-prod.yml`, replace the Cloud SQL Auth Proxy migrati
 
 ## Troubleshooting
 
-**502 Bad Gateway.** Read the service's logs. Common causes are a missing variable in the settings secret, a
-wrong database connection, and an import without the `siteapps.` prefix:
-
-```python
-from siteapps.users.models import User  # correct
-from users.models import User  # wrong
-```
+**502 Bad Gateway.** Read the service's logs. Common causes are a missing variable in the settings secret and a
+wrong database connection.
 
 **Static files not loading.** The workflows compile the styles and collect the static files on every deploy,
 so check those steps in the workflow run and deploy again.

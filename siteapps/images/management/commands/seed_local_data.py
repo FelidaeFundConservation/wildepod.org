@@ -22,8 +22,19 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.utils import timezone
-from images.models import Annotator, Bot, BoundingBox, CameraStationAction, Category, Image, SpeciesName, Upload
-from images.models.annotation import ActivityType
+from explore.models import Snapshot
+from images.models import (
+    Annotator,
+    Bot,
+    BoundingBox,
+    CameraStationAction,
+    Category,
+    Image,
+    ImageQueue,
+    SpeciesName,
+    Upload,
+)
+from images.models.annotation import ActivityType, AnnotationCounter
 from images.utils.local_folder_client import LocalFolderClient
 from locations.models import Area, CameraStation, County, Grid, MacroSite, MicroSite
 from PIL import Image as PILImage
@@ -77,10 +88,11 @@ class Command(BaseCommand):
         image_count = options["images"]
         station_count = options["stations"]
 
-        if options["flush"]:
-            self._flush()
-
+        # The flush is inside the transaction so that a failure leaves the old data in place.
         with transaction.atomic():
+            if options["flush"]:
+                self._flush()
+
             species_names = self._create_species()
             self._create_activity_types()
             volunteers = self._create_volunteers()
@@ -105,6 +117,8 @@ class Command(BaseCommand):
 
     def _flush(self):
         self.stdout.write("Flushing ALL images, uploads, bounding boxes and locations from the local database...")
+        # Queues hold only images, and the ones someone has annotated from protect their Annotator.
+        ImageQueue.objects.all().delete()
         BoundingBox.objects.all().delete()
         Image.objects.all().delete()
         Upload.objects.all().delete()
@@ -115,10 +129,12 @@ class Command(BaseCommand):
         Area.objects.all().delete()
         Grid.objects.all().delete()
 
-        # Annotator.human is a PROTECT foreign key, so any seeded user who has
-        # actually annotated something has an Annotator row that blocks the delete
-        # below. Clear those first, otherwise a second --flush raises ProtectedError.
+        # PROTECT foreign keys block deleting a seeded user who has used the site: their
+        # Annotator, the daily counts that point at it, and any data snapshots they made.
+        # Clear those first, otherwise --flush raises ProtectedError.
         seeded_users = User.objects.filter(email__endswith="@wildepod.local").exclude(is_superuser=True)
+        Snapshot.objects.filter(volunteer__in=seeded_users).delete()
+        AnnotationCounter.objects.filter(annotator__human__in=seeded_users).delete()
         Annotator.objects.filter(human__in=seeded_users).delete()
         seeded_users.delete()
 

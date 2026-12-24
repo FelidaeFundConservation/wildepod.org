@@ -836,3 +836,26 @@ class TestRedrawnBboxDoesNotOrphanItsChildren:
         original_bbox.refresh_from_db()
         assert original_category.validity == "INVALID"
         assert original_bbox.validity == "INVALID"
+
+
+@pytest.mark.django_db
+def test_species_page_script_survives_missing_suggestions(client, settings, tmp_path):
+    """An image that never had species inference must not put Python's None in the page's script.
+
+    It is an undefined name in JavaScript, which stopped the script before it drew the boxes or
+    enabled Save and Skip. With DEBUG on, the view does not fill the value in by running the model.
+    """
+    from django.core.management import call_command
+    from images.models import Image
+
+    settings.DEBUG = True
+    settings.MEDIA_ROOT = str(tmp_path / "media")
+    settings.LOCAL_UPLOADS_ROOT = str(tmp_path / "uploads")
+
+    call_command("seed_local_data", "--images", "1", "--stations", "1")
+    Image.objects.update(species_ai_detections=None)
+
+    client.force_login(User.objects.get(email="puma@wildepod.local"))
+    page = client.get(reverse("images:annotate_species")).content.decode()
+
+    assert "const speciesDetections = [];" in page

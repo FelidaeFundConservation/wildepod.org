@@ -55,6 +55,8 @@ SPECIES = [
     ("Human", "Homo sapiens", "HUMAN"),
 ]
 
+WILD_SPECIES = [common for common, _, group in SPECIES if group == "WILD"]
+
 ANIMAL_ACTIVITIES = ["Walking", "Running", "Resting", "Foraging", "Scent Marking", "Vocalizing"]
 HUMAN_ACTIVITIES = ["Hiking", "Cycling", "Dog Walking", "Hunting", "Vehicle"]
 
@@ -281,6 +283,7 @@ class Command(BaseCommand):
             station = upload.camera_station
             label = f"{station.station_id}"
             thumb = self._make_placeholder(i, label)
+            suggested_species = random.choice(WILD_SPECIES)
 
             image = Image.objects.create(
                 upload=upload,
@@ -294,6 +297,11 @@ class Command(BaseCommand):
                 thumbnail_gcloud_path=thumb,
                 latitude=station.latitude,
                 longitude=station.longitude,
+                # What an upload leaves behind once the models have run. Without processed, the
+                # image can never complete a pipeline however many people annotate it.
+                processed=True,
+                species_ai_detections=str([suggested_species]),
+                has_cats=suggested_species == "Bobcat",
                 # Flags that make the image eligible for the species annotation queue.
                 # use_precomputed_flags marks the image as preprocessed; without it
                 # species_pipeline_query() filters the image out entirely.

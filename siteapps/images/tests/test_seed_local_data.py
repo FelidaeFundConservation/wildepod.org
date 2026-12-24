@@ -119,3 +119,48 @@ def test_failed_flush_keeps_the_old_data(settings, tmp_path):
         call_command("seed_local_data", "--flush")
 
     assert Image.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_two_volunteers_can_finish_a_seeded_image(settings, tmp_path, client, django_user_model):
+    """Seeded images behave like imported ones: they have suggestions and can be annotated to completion."""
+    import json
+    from ast import literal_eval
+
+    from images.models import Image, SpeciesName
+
+    settings.MEDIA_ROOT = str(tmp_path / "media")
+    settings.LOCAL_UPLOADS_ROOT = str(tmp_path / "uploads")
+
+    call_command("seed_local_data", "--images", "1", "--stations", "1")
+
+    image = Image.objects.get()
+    (suggestion,) = literal_eval(image.species_ai_detections)
+    assert SpeciesName.objects.filter(name=suggestion).exists()
+
+    def percent(box):
+        return ",".join(str(side * 100) for side in (box.x, box.y, box.w, box.h))
+
+    boxes = list(image.boundingbox_set.all())
+    payload = {
+        "image_id": str(image.id),
+        "skip": "false",
+        "social_media_worthy_vote": "0",
+        "initial_bboxes": json.dumps([{"id": str(box.id)} for box in boxes]),
+        "annotations": json.dumps(
+            [
+                {
+                    "id": f"#{box.id}",
+                    "body": [{"value": suggestion, "confidence": 1}],
+                    "target": {"selector": {"value": f"xywh=percent:{percent(box)}"}},
+                }
+                for box in boxes
+            ]
+        ),
+    }
+
+    for email, finished in (("puma@wildepod.local", False), ("coyote@wildepod.local", True)):
+        client.force_login(django_user_model.objects.get(email=email))
+        assert client.post(reverse("images:species_annotation_processor"), payload).json()["success"]
+        image.refresh_from_db()
+        assert image.species_pipeline_complete is finished

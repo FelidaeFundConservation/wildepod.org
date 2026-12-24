@@ -24,6 +24,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 from images.models import Annotator, Bot, BoundingBox, CameraStationAction, Category, Image, SpeciesName, Upload
 from images.models.annotation import ActivityType
+from images.utils.local_folder_client import LocalFolderClient
 from locations.models import Area, CameraStation, County, Grid, MacroSite, MicroSite
 from PIL import Image as PILImage
 from PIL import ImageDraw
@@ -253,6 +254,12 @@ class Command(BaseCommand):
                 ),
             )
             uploads.append(upload)
+
+            if settings.UPLOAD_SOURCE == "local_folder":
+                # Finalizing a seeded upload imports whatever is in its folder, so the folder has to exist.
+                LocalFolderClient(settings.LOCAL_UPLOADS_ROOT).local_path(upload.dropbox_folder_path).mkdir(
+                    parents=True, exist_ok=True
+                )
 
         created = 0
         for i in range(image_count):

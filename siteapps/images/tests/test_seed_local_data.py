@@ -38,3 +38,32 @@ def test_seed_verifies_an_existing_seeded_account(settings, tmp_path, django_use
     call_command("seed_local_data", "--images", "1", "--stations", "1")
 
     assert EmailAddress.objects.get(email="ana@wildepod.local").verified
+
+
+@pytest.mark.django_db
+def test_seeded_pending_uploads_can_be_finalized_locally(settings, tmp_path):
+    """Each seeded pending upload has its local folder, so finalizing one is processed instead of stuck."""
+    from unittest.mock import patch
+
+    from images.models import Upload
+    from images.processors.upload import process_upload
+
+    settings.MEDIA_ROOT = str(tmp_path / "media")
+    settings.UPLOAD_SOURCE = "local_folder"
+    settings.LOCAL_UPLOADS_ROOT = str(tmp_path / "uploads")
+    settings.DETECTOR_BACKEND = "fake"
+
+    call_command("seed_local_data", "--images", "2", "--stations", "2")
+
+    pending = list(Upload.objects.filter(upload_complete=False))
+    assert len(pending) == 2
+    for upload in pending:
+        assert (tmp_path / "uploads" / upload.dropbox_folder_path.lstrip("/")).is_dir()
+
+    upload = pending[0]
+    Upload.objects.filter(pk=upload.pk).update(upload_complete=True)
+    with patch("images.processors.upload.threading.Thread"):
+        process_upload(upload.id)
+
+    upload.refresh_from_db()
+    assert upload.processed is True

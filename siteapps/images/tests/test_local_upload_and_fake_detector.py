@@ -319,6 +319,16 @@ class TestLocalPipelinePieces:
         expected = (local_everything / "uploads").resolve() / "2026-05-01 - test - st1"
         assert str(expected) in response.content.decode()
 
+    def test_complete_page_creates_a_missing_folder(self, local_everything, authenticated_client, user):
+        """An upload whose folder is gone (seeded, or local_uploads/ reset) would otherwise get stuck processing."""
+        from django.urls import reverse
+
+        upload = UploadFactory(volunteer=user, dropbox_folder_path="/seed/ST-1")
+        response = authenticated_client.get(reverse("images:complete_upload", args=(upload.id,)))
+
+        assert response.status_code == 200
+        assert (local_everything / "uploads" / "seed" / "ST-1").is_dir()
+
 
 # The fake bot's annotator, looked up from many threads at once
 # ------------------------------------------------------------------------------------------------

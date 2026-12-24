@@ -307,7 +307,11 @@ class UploadCompleteView(LoginRequiredMixin, UpdateView):
         context = super().get_context_data(**kwargs)
         if settings.UPLOAD_SOURCE == "local_folder":
             # Locally there is no Dropbox page to upload through: images are copied into this folder.
-            context["local_upload_folder"] = create_dropbox_client().local_path(self.object.dropbox_folder_path)
+            # Make sure it exists: seeded uploads and uploads made before local_uploads/ was reset have
+            # none, and processing an upload whose folder is missing fails and leaves it stuck.
+            folder = create_dropbox_client().local_path(self.object.dropbox_folder_path)
+            folder.mkdir(parents=True, exist_ok=True)
+            context["local_upload_folder"] = folder
         return context
 
     def get_success_url(self):

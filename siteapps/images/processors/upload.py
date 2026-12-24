@@ -366,6 +366,34 @@ def get_ready_metadata(response, dbx):
     return None if response.media_info.is_pending() else response
 
 
+# Dropbox can't make a thumbnail of a photo that is broken or not really an image, and never will.
+# Such a photo is skipped instead of failing its upload, which would otherwise never finish processing.
+# A conversion error may be passing, so the photo is tried once more first.
+UNREADABLE_IMAGE_RETRY_DELAY = 5
+
+
+def is_unreadable_image(exc):
+    """Whether Dropbox refused to make a thumbnail because of the file itself."""
+    if not isinstance(exc, dropbox.exceptions.ApiError) or not isinstance(exc.error, dropbox.files.ThumbnailV2Error):
+        return False
+    return exc.error.is_unsupported_image() or exc.error.is_unsupported_extension() or exc.error.is_conversion_error()
+
+
+def process_image_unless_unreadable(img_obj):
+    """process_image's result, or None if the photo can't be read."""
+    for attempt in range(2):
+        try:
+            return process_image(img_obj)
+        except dropbox.exceptions.ApiError as exc:
+            if not is_unreadable_image(exc):
+                raise
+            error = exc.error
+            if attempt == 0:
+                time.sleep(UNREADABLE_IMAGE_RETRY_DELAY)
+    logging.warning(f"Dropbox can't make a thumbnail of {img_obj.dropbox_file_path_display} ({error}). Skipping it.")
+    return None
+
+
 def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, preretrieved_metadata: dict, dbx=None):
     """Process each file in the dropbox directory."""
     # By default, processed return True. This is to ensure that non-image files don't affect upload status
@@ -427,7 +455,11 @@ def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, prer
             if not img_obj.processed and not img_obj.is_video:
                 # NOTE: Without waiting for a return value, the thread will continue to run and skip the coroutine object
                 # Also, processed state is updated only after the image has been processed
-                processed = process_image(img_obj)
+                processed = process_image_unless_unreadable(img_obj)
+                if processed is None:
+                    # Broken or not an image: remove it, as with a corrupted thumbnail below.
+                    img_obj.delete()
+                    return True
 
                 # Remove corrupted images
                 img_valid = check_image_valid(img_obj)

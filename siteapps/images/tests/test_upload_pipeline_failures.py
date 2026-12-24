@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from conftest_factories import UploadFactory
-from dropbox import files
+from dropbox import exceptions, files
 from images.models import Image
 from images.processors import upload as upload_processor
 from images.processors.upload import check_image_valid, process_dropbox_file, process_upload
@@ -162,3 +162,55 @@ class TestTruncatedThumbnail:
             get.return_value.status_code = 200
             get.return_value.content = jpeg_bytes()
             assert check_image_valid(image) is True
+
+
+# Photos Dropbox can never make a thumbnail of
+# ------------------------------------------------------------------------------------------------
+
+
+def thumbnail_error(error):
+    return exceptions.ApiError("req", error, "thumbnail failed", None)
+
+
+@pytest.mark.django_db
+class TestUnreadablePhoto:
+    @pytest.fixture(autouse=True)
+    def no_waiting(self, monkeypatch):
+        monkeypatch.setattr(upload_processor, "UNREADABLE_IMAGE_RETRY_DELAY", 0)
+
+    def process(self, upload, process_image):
+        entry = file_entry()
+        metadata = {entry.path_lower: file_entry(media_info=photo_info())}
+        with (
+            patch.object(upload_processor, "process_image", side_effect=process_image) as mock,
+            patch.object(upload_processor, "check_image_valid", return_value=True),
+        ):
+            return process_dropbox_file(upload, entry, metadata), mock
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            files.ThumbnailV2Error.conversion_error,
+            files.ThumbnailV2Error.unsupported_image,
+            files.ThumbnailV2Error.unsupported_extension,
+        ],
+    )
+    def test_unreadable_photo_is_skipped_after_one_more_try(self, upload, error):
+        processed, process_image = self.process(upload, thumbnail_error(error))
+
+        assert processed is True
+        assert process_image.call_count == 2
+        assert not Image.objects.filter(upload=upload).exists()
+
+    def test_a_conversion_error_that_passes_is_processed(self, upload):
+        processed, _ = self.process(upload, [thumbnail_error(files.ThumbnailV2Error.conversion_error), True])
+
+        assert processed is True
+        assert Image.objects.filter(upload=upload).exists()
+
+    def test_other_dropbox_errors_still_fail_the_file(self, upload):
+        """A file that can't be found right now may be back later, so its upload stays unprocessed."""
+        missing = files.ThumbnailV2Error.path(files.LookupError.not_found)
+        with pytest.raises(exceptions.ApiError):
+            self.process(upload, thumbnail_error(missing))
+        assert Image.objects.filter(upload=upload).exists()

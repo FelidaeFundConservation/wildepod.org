@@ -95,6 +95,10 @@ class LocalFolderClient:
             media_info=media_info,
         )
 
+    def _thumbnail_error(self, error, dropbox_path):
+        """What Dropbox raises when it can't make a thumbnail of a file."""
+        return exceptions.ApiError("local", error, f"Can't make a thumbnail of {dropbox_path}", None)
+
     def _not_found(self, dropbox_path):
         error = files.GetMetadataError.path(files.LookupError.not_found)
         return exceptions.ApiError("local", error, f"{dropbox_path} not found in {self.root}", None)
@@ -195,12 +199,17 @@ class LocalFolderClient:
             raise self._not_found(path)
 
         box = THUMBNAIL_SIZES.get(size._tag if size is not None else "w1024h768", (1024, 768))
-        with PILImage.open(local_path) as img:
-            img = img.convert("RGB")
-            # "bestfit": shrink to fit inside the box, keeping the aspect ratio, never enlarging.
-            img.thumbnail(box)
-            out = BytesIO()
-            img.save(out, format="JPEG", quality=85)
+        try:
+            with PILImage.open(local_path) as img:
+                img = img.convert("RGB")
+                # "bestfit": shrink to fit inside the box, keeping the aspect ratio, never enlarging.
+                img.thumbnail(box)
+                out = BytesIO()
+                img.save(out, format="JPEG", quality=85)
+        except UnidentifiedImageError as exc:
+            raise self._thumbnail_error(files.ThumbnailV2Error.unsupported_image, path) from exc
+        except OSError as exc:  # e.g. a truncated photo, which opens but fails to load
+            raise self._thumbnail_error(files.ThumbnailV2Error.conversion_error, path) from exc
 
         return self._file_metadata(local_path), SimpleNamespace(content=out.getvalue())
 

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from conftest_factories import CameraStationFactory, UploadFactory
-from dropbox import files
+from dropbox import exceptions, files
 from images.models import Bot, BoundingBox, Image
 from images.processors import fake_detector
 from images.processors.image import run_model_inference
@@ -149,6 +149,14 @@ class TestLocalFolderClient:
 
         assert PILImage.open(BytesIO(response.content)).size == (1024, 768)
 
+    def test_unreadable_photo_raises_dropboxs_thumbnail_error(self, tmp_path):
+        path = write_photo(tmp_path / "card" / "cut.jpg")
+        path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+
+        with pytest.raises(exceptions.ApiError) as raised:
+            LocalFolderClient(tmp_path).files_get_thumbnail_v2(files.PathOrLink(tag="path", value="/card/cut.jpg"))
+        assert raised.value.error.is_conversion_error()
+
     def test_paths_cannot_leave_the_root(self, tmp_path):
         with pytest.raises(ValueError):
             LocalFolderClient(tmp_path / "root").local_path("/../outside")
@@ -263,6 +271,38 @@ def test_upload_from_local_folder_is_processed_end_to_end(local_everything, user
         assert (local_everything / "media" / image.thumbnail_gcloud_path).is_file()
         assert image.species_ai_detections is not None
         assert image.context_image_gcloud_paths  # neighbours within ten minutes
+
+
+@pytest.mark.django_db
+def test_truncated_photo_is_skipped_without_stalling_the_upload(local_everything, user, monkeypatch):
+    """A photo that can never be read used to keep its upload unprocessed, so every Resume failed again."""
+    from images.processors import upload as upload_processor
+
+    monkeypatch.setattr(upload_processor, "UNREADABLE_IMAGE_RETRY_DELAY", 0)
+    upload = UploadFactory(
+        volunteer=user,
+        upload_method="D",
+        dropbox_folder_path="/2026-05-01 - test - st1",
+        upload_complete=True,
+        processed=False,
+    )
+    folder = local_everything / "uploads" / "2026-05-01 - test - st1"
+    for i in range(3):
+        write_photo(folder / f"RCNX{i:04d}.JPG", color=(40 * i, 90, 80))
+    cut = folder / "RCNX0003.JPG"
+    write_photo(cut, color=(200, 90, 80))
+    cut.write_bytes(cut.read_bytes()[: cut.stat().st_size // 2])
+
+    with (
+        patch("images.processors.upload.concurrent.futures.ThreadPoolExecutor", SyncExecutor),
+        patch("images.processors.upload.threading.Thread", SyncThread),
+    ):
+        process_upload(upload.id)
+
+    upload.refresh_from_db()
+    assert upload.processed is True
+    names = sorted(Image.objects.filter(upload=upload).values_list("dropbox_file_name", flat=True))
+    assert names == ["RCNX0000.JPG", "RCNX0001.JPG", "RCNX0002.JPG"]
 
 
 # Upload pipeline pieces that only showed locally

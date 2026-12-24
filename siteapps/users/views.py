@@ -135,7 +135,10 @@ class VolunteerResendInviteView(StaffuserRequiredMixin, LoginRequiredMixin, View
                 raise ValueError(_("Error fetching email of user!"))
 
             password_generated = User.objects.make_random_password(length=12)
-            send_welcome_email(user, password_generated)
+            # The email carries the new password, so only change it once the email has gone out.
+            # Otherwise the volunteer is locked out with a password they never received.
+            if not send_welcome_email(user, password_generated):
+                return JsonResponse({"success": False, "error": "The email could not be sent."})
             user.set_password(password_generated)
             user.save()
             logging.info("Updated User with generated password and sent Welcome email!")

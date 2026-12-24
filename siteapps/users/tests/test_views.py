@@ -8,6 +8,7 @@ Test cases for users views.
 """
 import json
 from datetime import datetime, timedelta
+from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -331,18 +332,33 @@ class TestVolunteerResendInviteView:
         response_data = json.loads(response.content)
         assert response_data["success"] is False
 
-    @patch("siteapps.users.managers.send_mail")
-    def test_resend_invite_handles_email_error(self, mock_send_mail, client, staff_user, user):
-        """Test that email sending errors are handled gracefully."""
-        # Make email sending fail
-        mock_send_mail.side_effect = Exception("Email service unavailable")
-        
+    @pytest.mark.parametrize(
+        "error",
+        [SMTPAuthenticationError(535, b"Authentication failed"), SMTPServerDisconnected("Connection unexpectedly closed")],
+    )
+    def test_resend_invite_reports_failure_and_keeps_password(self, error, client, staff_user, user):
+        """When the email can't be sent, staff see a failure and the volunteer keeps their old password."""
+        old_password = user.password
         client.force_login(staff_user)
         url = reverse("users:volunteer_resend_invite")
-        data = {"volunteer_id": str(user.id)}
-        
-        response = client.post(url, data)
+
+        with patch("users.managers.send_mail", side_effect=error):
+            response = client.post(url, {"volunteer_id": str(user.id)})
+
         assert response.status_code == 200
-        response_data = json.loads(response.content)
-        # wildepod_main implementation still returns success=True even on email error
-        assert response_data["success"] is True
+        assert json.loads(response.content)["success"] is False
+        user.refresh_from_db()
+        assert user.password == old_password
+
+    def test_resend_invite_reports_failure_when_nothing_sent(self, client, staff_user, user):
+        """send_mail returning 0 means nothing was sent, so the password must not change."""
+        old_password = user.password
+        client.force_login(staff_user)
+        url = reverse("users:volunteer_resend_invite")
+
+        with patch("users.managers.send_mail", return_value=0):
+            response = client.post(url, {"volunteer_id": str(user.id)})
+
+        assert json.loads(response.content)["success"] is False
+        user.refresh_from_db()
+        assert user.password == old_password

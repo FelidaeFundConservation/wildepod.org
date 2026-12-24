@@ -229,6 +229,33 @@ class TestUserManager:
         assert len(logged_errors) >= 1
         assert any("Error sending welcome email" in str(msg) for msg in logged_errors)
 
+    def test_send_welcome_email_returns_true_when_sent(self, user, mailoutbox):
+        from users.managers import send_welcome_email
+
+        assert send_welcome_email(user, "a-new-password") is True
+        assert len(mailoutbox) == 1
+
+    def test_send_welcome_email_returns_false_when_connection_drops(self, user, monkeypatch):
+        """A rejected login shows up as a dropped connection, which must count as a failure."""
+        from smtplib import SMTPServerDisconnected
+
+        from users.managers import send_welcome_email
+
+        def mock_send_mail(*args, **kwargs):
+            raise SMTPServerDisconnected("Connection unexpectedly closed")
+
+        monkeypatch.setattr("users.managers.send_mail", mock_send_mail)
+        assert send_welcome_email(user, "a-new-password") is False
+
+    def test_send_welcome_email_returns_false_when_server_unreachable(self, user, monkeypatch):
+        from users.managers import send_welcome_email
+
+        def mock_send_mail(*args, **kwargs):
+            raise ConnectionRefusedError("Connection refused")
+
+        monkeypatch.setattr("users.managers.send_mail", mock_send_mail)
+        assert send_welcome_email(user, "a-new-password") is False
+
     def test_send_welcome_email_prod_default_branch(self, settings, mailoutbox):
         """Test welcome email with prod settings (default/else branch)."""
         # Use an application name that's not staging or bhutan but contains "prod"

@@ -112,9 +112,14 @@
                 if (data.success){
                     $(button).prop("value", "Successfully sent email");
                 } else {
-                    $(button).prop("value", "Sending email failed!");
+                    $(button).prop("value", "Sending email failed! Try again");
+                    $(button).prop("disabled", false);
                     console.log(data.error);
                 }
+            },
+            error: function (){
+                $(button).prop("value", "Sending email failed! Try again");
+                $(button).prop("disabled", false);
             },
         });
     })

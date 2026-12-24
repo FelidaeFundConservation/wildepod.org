@@ -274,11 +274,11 @@ def test_upload_from_local_folder_is_processed_end_to_end(local_everything, user
 
 
 @pytest.mark.django_db
-def test_truncated_photo_is_skipped_without_stalling_the_upload(local_everything, user, monkeypatch):
-    """A photo that can never be read used to keep its upload unprocessed, so every Resume failed again."""
+def test_truncated_photo_and_a_duplicate_do_not_stall_the_upload(local_everything, user, monkeypatch):
+    """A photo that can never be read, or a second copy of one, used to keep its upload unprocessed for good."""
     from images.processors import upload as upload_processor
 
-    monkeypatch.setattr(upload_processor, "UNREADABLE_IMAGE_RETRY_DELAY", 0)
+    monkeypatch.setattr(upload_processor, "CONVERSION_ERROR_RETRY_DELAYS", (0, 0))
     upload = UploadFactory(
         volunteer=user,
         upload_method="D",
@@ -292,6 +292,9 @@ def test_truncated_photo_is_skipped_without_stalling_the_upload(local_everything
     cut = folder / "RCNX0003.JPG"
     write_photo(cut, color=(200, 90, 80))
     cut.write_bytes(cut.read_bytes()[: cut.stat().st_size // 2])
+    # A second copy of a photo, as from a card that wasn't wiped: the unique content hash refuses it.
+    (folder / "copy").mkdir()
+    (folder / "copy" / "RCNX0000.JPG").write_bytes((folder / "RCNX0000.JPG").read_bytes())
 
     with (
         patch("images.processors.upload.concurrent.futures.ThreadPoolExecutor", SyncExecutor),
@@ -301,8 +304,14 @@ def test_truncated_photo_is_skipped_without_stalling_the_upload(local_everything
 
     upload.refresh_from_db()
     assert upload.processed is True
-    names = sorted(Image.objects.filter(upload=upload).values_list("dropbox_file_name", flat=True))
-    assert names == ["RCNX0000.JPG", "RCNX0001.JPG", "RCNX0002.JPG"]
+    images = Image.objects.filter(upload=upload).order_by("dropbox_file_name")
+    assert [(i.dropbox_file_name, i.processed) for i in images] == [
+        ("RCNX0000.JPG", True),
+        ("RCNX0001.JPG", True),
+        ("RCNX0002.JPG", True),
+        ("RCNX0003.JPG", False),  # kept, unprocessed: no thumbnail can be made of it
+    ]
+    assert images.get(dropbox_file_name="RCNX0003.JPG").thumbnail_gcloud_path in (None, "")
 
 
 # Upload pipeline pieces that only showed locally

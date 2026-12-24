@@ -17,6 +17,7 @@ import dropbox
 import requests
 from django.conf import settings
 from django.core.files.storage import default_storage
+from django.db import IntegrityError
 from django.db.models import Q
 from images.models import Image, Upload
 from images.utils.dropbox_client import create_dropbox_client
@@ -276,14 +277,20 @@ def precompute_context_images(upload):
                     upload__camera_station=image.upload.camera_station,
                     trigger_timestamp__lt=image.trigger_timestamp,
                     trigger_timestamp__gt=image.trigger_timestamp - timedelta(minutes=10),
-                ).values_list("thumbnail_gcloud_path", flat=True)[:CONTEXT_AMOUNT]
+                )
+                .exclude(thumbnail_gcloud_path__isnull=True)
+                .exclude(thumbnail_gcloud_path="")
+                .values_list("thumbnail_gcloud_path", flat=True)[:CONTEXT_AMOUNT]
             ) + list(
                 Image.objects.filter(
                     upload=image.upload,
                     upload__camera_station=image.upload.camera_station,
                     trigger_timestamp__gte=image.trigger_timestamp,
                     trigger_timestamp__lt=image.trigger_timestamp + timedelta(minutes=10),
-                ).values_list("thumbnail_gcloud_path", flat=True)[:CONTEXT_AMOUNT]
+                )
+                .exclude(thumbnail_gcloud_path__isnull=True)
+                .exclude(thumbnail_gcloud_path="")
+                .values_list("thumbnail_gcloud_path", flat=True)[:CONTEXT_AMOUNT]
             )
             image.save()
 
@@ -366,32 +373,41 @@ def get_ready_metadata(response, dbx):
     return None if response.media_info.is_pending() else response
 
 
-# Dropbox can't make a thumbnail of a photo that is broken or not really an image, and never will.
-# Such a photo is skipped instead of failing its upload, which would otherwise never finish processing.
-# A conversion error may be passing, so the photo is tried once more first.
-UNREADABLE_IMAGE_RETRY_DELAY = 5
+# Dropbox won't make a thumbnail of a photo it can't read: one that is broken, too large, or in a
+# format it doesn't thumbnail. Failing the file would keep its upload unprocessed for good, so the
+# photo is left unprocessed instead and the upload finishes. Its image row is kept, so it still
+# counts against the upload's processed total and can be found and reprocessed later.
+# A conversion error may be passing, so it is tried again after each of these delays first.
+CONVERSION_ERROR_RETRY_DELAYS = (5, 15)
 
 
-def is_unreadable_image(exc):
-    """Whether Dropbox refused to make a thumbnail because of the file itself."""
+def unreadable_image_error(exc):
+    """Dropbox's thumbnail error if it refused because of the file itself, otherwise None."""
     if not isinstance(exc, dropbox.exceptions.ApiError) or not isinstance(exc.error, dropbox.files.ThumbnailV2Error):
-        return False
-    return exc.error.is_unsupported_image() or exc.error.is_unsupported_extension() or exc.error.is_conversion_error()
+        return None
+    error = exc.error
+    if error.is_unsupported_image() or error.is_unsupported_extension() or error.is_conversion_error():
+        return error
+    return None
 
 
 def process_image_unless_unreadable(img_obj):
-    """process_image's result, or None if the photo can't be read."""
-    for attempt in range(2):
+    """process_image's result, or None if Dropbox can't make a thumbnail of the photo."""
+    delays = list(CONVERSION_ERROR_RETRY_DELAYS)
+    while True:
         try:
             return process_image(img_obj)
         except dropbox.exceptions.ApiError as exc:
-            if not is_unreadable_image(exc):
+            error = unreadable_image_error(exc)
+            if error is None:
                 raise
-            error = exc.error
-            if attempt == 0:
-                time.sleep(UNREADABLE_IMAGE_RETRY_DELAY)
-    logging.warning(f"Dropbox can't make a thumbnail of {img_obj.dropbox_file_path_display} ({error}). Skipping it.")
-    return None
+            if not error.is_conversion_error() or not delays:
+                logging.warning(
+                    f"Dropbox can't make a thumbnail of {img_obj.dropbox_file_path_display} ({error}). "
+                    f"Leaving it unprocessed."
+                )
+                return None
+            time.sleep(delays.pop(0))
 
 
 def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, preretrieved_metadata: dict, dbx=None):
@@ -423,16 +439,28 @@ def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, prer
 
         # Next, only process image or video content
         if isinstance(media_info, (dropbox.files.PhotoMetadata, dropbox.files.VideoMetadata)):
-            img_obj, created = Image.objects.get_or_create(
-                upload=upload,
-                dropbox_file_name=response.name,
-                dropbox_file_path=response.path_lower,
-                dropbox_file_path_display=response.path_display,
-                dropbox_content_hash=response.content_hash,
-                dropbox_file_id=response.id,
-                file_size=response.size,
-                is_video=isinstance(media_info, dropbox.files.VideoMetadata),
-            )
+            try:
+                img_obj, created = Image.objects.get_or_create(
+                    upload=upload,
+                    dropbox_file_name=response.name,
+                    dropbox_file_path=response.path_lower,
+                    dropbox_file_path_display=response.path_display,
+                    dropbox_content_hash=response.content_hash,
+                    dropbox_file_id=response.id,
+                    file_size=response.size,
+                    is_video=isinstance(media_info, dropbox.files.VideoMetadata),
+                )
+            except IntegrityError:
+                # unique_active_dropbox_hash: the same photo is already imported, from this upload or
+                # another (a card that wasn't wiped, or a copy in a second folder). Skip the copy.
+                original = Image.objects.filter(dropbox_content_hash=response.content_hash, deleted=False).first()
+                if original is None:
+                    raise
+                logging.warning(
+                    f"{response.path_display} is a copy of {original.dropbox_file_path_display} "
+                    f"(upload {original.upload_id}), which is already imported. Skipping it."
+                )
+                return True
 
             if created:
                 # Update other fields along with custom data extracted if they exist
@@ -457,8 +485,7 @@ def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, prer
                 # Also, processed state is updated only after the image has been processed
                 processed = process_image_unless_unreadable(img_obj)
                 if processed is None:
-                    # Broken or not an image: remove it, as with a corrupted thumbnail below.
-                    img_obj.delete()
+                    # No thumbnail can be made: keep the row, unprocessed, and let the upload finish.
                     return True
 
                 # Remove corrupted images

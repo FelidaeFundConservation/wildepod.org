@@ -6,6 +6,7 @@
 """Upload processing failures that used to lose images without anyone being told."""
 
 from datetime import datetime
+from datetime import timezone as dt_timezone
 from io import BytesIO
 from unittest.mock import MagicMock, patch
 
@@ -176,7 +177,7 @@ def thumbnail_error(error):
 class TestUnreadablePhoto:
     @pytest.fixture(autouse=True)
     def no_waiting(self, monkeypatch):
-        monkeypatch.setattr(upload_processor, "UNREADABLE_IMAGE_RETRY_DELAY", 0)
+        monkeypatch.setattr(upload_processor, "CONVERSION_ERROR_RETRY_DELAYS", (0, 0))
 
     def process(self, upload, process_image):
         entry = file_entry()
@@ -188,19 +189,20 @@ class TestUnreadablePhoto:
             return process_dropbox_file(upload, entry, metadata), mock
 
     @pytest.mark.parametrize(
-        "error",
+        "error, tries",
         [
-            files.ThumbnailV2Error.conversion_error,
-            files.ThumbnailV2Error.unsupported_image,
-            files.ThumbnailV2Error.unsupported_extension,
+            (files.ThumbnailV2Error.conversion_error, 3),  # may be passing: tried again twice
+            (files.ThumbnailV2Error.unsupported_image, 1),
+            (files.ThumbnailV2Error.unsupported_extension, 1),
         ],
     )
-    def test_unreadable_photo_is_skipped_after_one_more_try(self, upload, error):
+    def test_unreadable_photo_is_kept_unprocessed_without_failing_the_file(self, upload, error, tries):
         processed, process_image = self.process(upload, thumbnail_error(error))
 
         assert processed is True
-        assert process_image.call_count == 2
-        assert not Image.objects.filter(upload=upload).exists()
+        assert process_image.call_count == tries
+        image = Image.objects.get(upload=upload)
+        assert image.processed is False
 
     def test_a_conversion_error_that_passes_is_processed(self, upload):
         processed, _ = self.process(upload, [thumbnail_error(files.ThumbnailV2Error.conversion_error), True])
@@ -214,3 +216,61 @@ class TestUnreadablePhoto:
         with pytest.raises(exceptions.ApiError):
             self.process(upload, thumbnail_error(missing))
         assert Image.objects.filter(upload=upload).exists()
+
+
+# Photos already imported, from this upload or another
+# ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+class TestDuplicatePhoto:
+    def test_photo_already_imported_elsewhere_is_skipped(self, upload):
+        """The unique content hash used to raise IntegrityError: now counted, it stalled the upload for good."""
+        entry = file_entry()
+        original = UploadFactory()
+        Image.objects.create(
+            upload=original,
+            dropbox_file_name="OLD.JPG",
+            dropbox_file_path="/old/old.jpg",
+            dropbox_file_path_display="/old/OLD.JPG",
+            dropbox_content_hash=entry.content_hash,
+            dropbox_file_id="id:old",
+            file_size=1024,
+        )
+        metadata = {entry.path_lower: file_entry(media_info=photo_info())}
+
+        with patch.object(upload_processor, "process_image", side_effect=AssertionError("not processed again")):
+            assert process_dropbox_file(upload, entry, metadata) is True
+
+        assert not Image.objects.filter(upload=upload).exists()
+        assert Image.objects.filter(dropbox_content_hash=entry.content_hash).count() == 1
+
+
+# Context images
+# ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_context_images_leave_out_images_without_a_thumbnail(upload):
+    def make(name, minute, thumbnail):
+        return Image.objects.create(
+            upload=upload,
+            dropbox_file_name=name,
+            dropbox_file_path=f"/card/{name.lower()}",
+            dropbox_file_path_display=f"/card/{name}",
+            dropbox_content_hash=name * 8,
+            dropbox_file_id=f"id:{name}",
+            file_size=1024,
+            trigger_timestamp=datetime(2026, 5, 1, 6, minute, tzinfo=dt_timezone.utc),
+            thumbnail_gcloud_path=thumbnail,
+        )
+
+    first = make("A.JPG", 30, "thumbnails/a.jpg")
+    make("B.JPG", 31, None)  # Dropbox couldn't make a thumbnail of it
+    make("C.JPG", 32, "thumbnails/c.jpg")
+
+    upload_processor.precompute_context_images(upload)
+
+    first.refresh_from_db()
+    assert "None" not in str(first.context_image_gcloud_paths)
+    assert "thumbnails/c.jpg" in str(first.context_image_gcloud_paths)

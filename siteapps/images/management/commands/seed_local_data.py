@@ -160,13 +160,11 @@ class Command(BaseCommand):
                 },
             )
             if created:
-                # A shared, committed password is deliberate here, and is not the pattern
-                # #534 removes. That change concerns a *superuser* password baked into
-                # local_setup.sh. These are throwaway volunteer accounts, created only on
-                # a SQLite database (handle() refuses any other backend) and holding only
-                # synthetic data. The README documents this value so a new developer can
-                # log in; randomising or env-gating it would add setup friction without
-                # protecting anything.
+                # A shared, committed password is deliberate here. These are throwaway
+                # accounts, none of them a superuser, created only on a SQLite database
+                # (handle() refuses any other backend) and holding only synthetic data. The
+                # README documents this value so a new developer can log in; randomising or
+                # env-gating it would add setup friction without protecting anything.
                 user.set_password("wildepod-local-dev")
                 user.save()
             # ACCOUNT_EMAIL_VERIFICATION is "mandatory", so without a verified address allauth

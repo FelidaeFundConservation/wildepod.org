@@ -10,14 +10,13 @@ committed to this repository.
 
 The codebase uses placeholders (e.g., `<YOUR-PROJECT-ID>`) everywhere a real
 infrastructure identifier or secret would otherwise appear. Real values live in
-one of two places depending on context:
+one of these places, depending on context:
 
 | Context | Where values live |
 |---------|------------------|
 | GitHub Actions CI/CD | GitHub repository **Variables** and **Secrets** |
 | Running app (prod/staging/bhutan) | **GCP Secret Manager** (loaded automatically at startup) |
 | Local development | Your personal `.env` file (never committed) |
-| Deploy scripts (run manually) | Shell environment variables exported before running |
 
 ---
 
@@ -104,11 +103,10 @@ DROPBOX_REFRESH_TOKEN_PROD=<token>
 
 ## 3 · Local development — `.env` file
 
-For local development, copy `.env.local.example` to `.env` and fill in values:
+For local development, copy `.env.local.example` to `.env`. The example values work as they are:
 
 ```bash
 cp .env.local.example .env
-# Edit .env with your local values
 ```
 
 The `.env` file is listed in `.gitignore` and must never be committed.
@@ -118,28 +116,7 @@ from Secret Manager or your team's shared password manager.
 
 ---
 
-## 4 · Deploy scripts — shell environment variables
-
-The `deploy_custom.sh` and `post_deploy_setup.sh` scripts require these to be
-exported in your shell before running:
-
-```bash
-export GCP_PROJECT_ID=<YOUR-PROJECT-ID>
-export GCP_DB_INSTANCE=<YOUR-DB-INSTANCE>
-export GCP_REGION=us-west2          # optional, defaults to us-west2
-
-# Then run:
-./deploy_custom.sh <your-name>-dev --use-existing-db --db-instance $GCP_DB_INSTANCE --full
-./post_deploy_setup.sh <your-name>-dev
-```
-
-You can persist these in a local `.deploy.config` file (see `deploy.config.example`)
-and `source` it before deploying. The `.deploy.config` file is listed in
-`.gitignore` and must never be committed.
-
----
-
-## 5 · EXPORT_URL_SUFFIX — why it's a secret
+## 4 · EXPORT_URL_SUFFIX — why it's a secret
 
 The `EXPORT_URL_SUFFIX` is a random token embedded in the URL path of the
 internal export-job trigger endpoint (`/exports/start/<token>/`). It functions

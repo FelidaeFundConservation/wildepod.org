@@ -254,7 +254,9 @@ GitHub Actions does the deploying:
 Both workflows compile the styles, collect the static files, deploy to App Engine and run the migrations.
 The production one can also do a dry run, skip the migrations, or deploy without sending traffic to the new
 version. The workflows are in [.github/workflows](.github/workflows), and
-[CONFIGURATION.md](CONFIGURATION.md) describes the main variables and secrets they use.
+[CONFIGURATION.md](CONFIGURATION.md) describes the main variables and secrets they use. See
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for the options and for deploying to prod by hand, and
+[QUICK_REFERENCE.md](QUICK_REFERENCE.md) for reading logs and managing the database.
 
 ---
 

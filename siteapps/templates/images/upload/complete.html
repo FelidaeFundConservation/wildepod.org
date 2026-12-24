@@ -31,7 +31,16 @@
                     <small><a href="{% url 'images:list_uploads' %}" class="text-decoration-none">⬅ back</a></small>
                 </div>
                 <div class="row mt-3 mt-md-5">
-                    {% if object.upload_method == 'E' %}
+                    {% if local_upload_folder %}
+                        <h4>
+                            <b>Step 1 :</b>
+                            Copy all the camera station images into this folder on this computer.
+                            <br />
+                        </h4>
+                        <p>
+                            <code>{{ local_upload_folder }}</code>
+                        </p>
+                    {% elif object.upload_method == 'E' %}
                         <h4>
                             <b>Step 1 :</b>
                             Click the link below and upload all the camera station images.

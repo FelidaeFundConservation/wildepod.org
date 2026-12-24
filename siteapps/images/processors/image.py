@@ -5,6 +5,7 @@
 
 import logging
 import os
+import threading
 from io import BytesIO
 
 import dropbox
@@ -16,6 +17,13 @@ from django.core.files.storage import default_storage
 from django.db.models import F, Q
 from images.models import Annotator, Bot, BoundingBox, Category, Image
 from images.processors.annotation import auto_approve_single_human
+from images.processors.fake_detector import (
+    FAKE_BOT_NAME,
+    FAKE_BOT_THRESHOLD,
+    FAKE_BOT_VERSION,
+    fake_megadetector_result,
+    fake_species_classes,
+)
 from images.utils.dropbox_client import create_dropbox_client
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
@@ -95,8 +103,47 @@ def add_thumbnail(image: Image, dbx=None):
         return
 
 
+# process_upload runs up to MAX_THREADS_FOR_IMAGE_PROCESSING images at once, and on a fresh database
+# they all reach the fake bot's first lookup together. Annotator has no unique constraint, so
+# unguarded get_or_create calls could each insert one, and every lookup after that would raise
+# MultipleObjectsReturned. Local settings run in one process, so a lock is enough.
+_fake_annotator_lock = threading.Lock()
+
+
+def get_fake_bot_annotator():
+    """The FakeDetector bot and its annotator, created on first use."""
+    with _fake_annotator_lock:
+        bot, _ = Bot.objects.get_or_create(
+            name=FAKE_BOT_NAME,
+            version=FAKE_BOT_VERSION,
+            defaults={"task_type": "Object Detection", "threshold": FAKE_BOT_THRESHOLD, "model_api_url": ""},
+        )
+        # The oldest, should duplicates exist from before this lock (or from another process).
+        annotator = Annotator.objects.filter(type="bot", bot=bot).order_by("created").first()
+        if annotator is None:
+            annotator = Annotator.objects.create(type="bot", bot=bot)
+    return bot, annotator
+
+
+def run_fake_inference(image: Image, species: bool = False):
+    """run_model_inference() with made-up results, for DETECTOR_BACKEND "fake" (local only)."""
+    bot, annotator = get_fake_bot_annotator()
+
+    if species:
+        detections = fake_species_classes(image)
+        logging.info(f"Fake species detector: {detections}")
+        return detections
+
+    result = fake_megadetector_result(image)
+    logging.info(f"Fake detector: {len(result['detections'])} objects detected")
+    save_bounding_boxes(image=image, result=result, bot=bot, annotator=annotator)
+
+
 def run_model_inference(image: Image, species: bool = False):
     """Function to add bounding boxes to an image using MegaDetector's object detection model"""
+    if settings.DETECTOR_BACKEND == "fake":
+        return run_fake_inference(image, species=species)
+
     # TODO: Handle error or Rollback on failure
     # Run MegaDetector on each image and create the relevant annotation objects
     # TODO: Probably a better way to handle this. Hardcoded for now. Might not even need a model/record for this
@@ -190,6 +237,12 @@ def add_bounding_boxes(image: Image, image_url: str, bot: Bot, id_token: str, an
         logging.info(f"""MegaDetector cloud run call successful. {len(result["detections"])} objects detected""")
     else:
         raise Exception(f"MegaDetector cloud run failed with status code: {response.status_code}")
+
+    save_bounding_boxes(image=image, result=result, bot=bot, annotator=annotator)
+
+
+def save_bounding_boxes(image: Image, result: dict, bot: Bot, annotator: Annotator):
+    """Save MegaDetector's detections (its "annotation" field) as boxes and categories on the image."""
     # TODO: Investigate pros/cons of making these db operations an atomic transaction within django
 
     # For each detected bounding box, create a corresponding annotation object

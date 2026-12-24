@@ -26,6 +26,7 @@ from images.forms import TimeCorrectionForm, UploadCompleteForm, UploadForm, get
 from images.models import Annotator, BoundingBox, Image, TimeCorrection, Upload
 from images.processors import clone_data_sheet, process_upload, setup_dropbox_paths
 from images.processors.upload import get_dropbox_item_count
+from images.utils.dropbox_client import create_dropbox_client
 from locations.models import CameraStation, MacroSite, MicroSite
 from users.models import User
 
@@ -301,6 +302,17 @@ class UploadCompleteView(LoginRequiredMixin, UpdateView):
             thread.start()
 
         return super().post(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if settings.UPLOAD_SOURCE == "local_folder":
+            # Locally there is no Dropbox page to upload through: images are copied into this folder.
+            # Make sure it exists: seeded uploads and uploads made before local_uploads/ was reset have
+            # none, and processing an upload whose folder is missing fails and leaves it stuck.
+            folder = create_dropbox_client().local_path(self.object.dropbox_folder_path)
+            folder.mkdir(parents=True, exist_ok=True)
+            context["local_upload_folder"] = folder
+        return context
 
     def get_success_url(self):
         return reverse("images:list_uploads")

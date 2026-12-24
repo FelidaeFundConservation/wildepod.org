@@ -6,6 +6,8 @@
 """Local env to do something quick, dirty and destructive. Uses a sqlite db to play around
 """
 
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa
 
 # HOSTS CONFIG
@@ -103,6 +105,30 @@ DROPBOX_APP_KEY = env("DROPBOX_APP_KEY_STAGING", default=None)
 DROPBOX_APP_SECRET = env("DROPBOX_APP_SECRET_STAGING", default=None)
 DROPBOX_REFRESH_TOKEN = env("DROPBOX_REFRESH_TOKEN_STAGING", default=None)
 DROPBOX_URL_PREFIX = "https://www.dropbox.com/work/WildePod%20Cloud%20DB/Apps/wildepod_staging"
+
+# UPLOADS AND MODELS
+# ------------------------------------------------------------------------------
+# UPLOAD_SOURCE: "local_folder" (default) imports uploads from folders under LOCAL_UPLOADS_ROOT
+# instead of Dropbox: copy a card's images into the folder an upload names, then mark it complete.
+# "dropbox" uses the staging Dropbox credentials above.
+UPLOAD_SOURCE = env("UPLOAD_SOURCE", default="local_folder")
+LOCAL_UPLOADS_ROOT = env("LOCAL_UPLOADS_ROOT", default=str(ROOT_DIR / "local_uploads"))  # noqa F405
+
+# DETECTOR_BACKEND: always "fake" here, which makes up repeatable detections and species for each
+# image instead of calling MegaDetector and the species model on Cloud Run. Those fetch the image
+# from its URL, and thumbnails here are only served from the relative /media/ path above, so the
+# call fails -- after the detector's retries, about half an hour per image. To run the real models,
+# use settings whose thumbnails live in the bucket (config.settings.staging).
+DETECTOR_BACKEND = env("DETECTOR_BACKEND", default="fake")
+
+if UPLOAD_SOURCE not in ("local_folder", "dropbox"):
+    raise ImproperlyConfigured(f"UPLOAD_SOURCE must be 'local_folder' or 'dropbox', not {UPLOAD_SOURCE!r}")
+if DETECTOR_BACKEND != "fake":
+    raise ImproperlyConfigured(
+        f"DETECTOR_BACKEND must be 'fake' with config.settings.local, not {DETECTOR_BACKEND!r}: the cloud"
+        " detectors fetch thumbnails by URL, and local thumbnails are not public. Use config.settings.staging"
+        " to run the real models."
+    )
 
 
 # LOGGING

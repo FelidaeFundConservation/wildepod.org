@@ -10,7 +10,16 @@ from django.conf import settings
 
 
 def create_dropbox_client():
-    """Create and return a Dropbox client, or None if credentials not configured."""
+    """Create and return a Dropbox client, or None if credentials not configured.
+
+    With UPLOAD_SOURCE "local_folder" (local settings only) this is a client for a folder on this
+    computer instead, which needs no credentials.
+    """
+    if settings.UPLOAD_SOURCE == "local_folder":
+        from images.utils.local_folder_client import LocalFolderClient
+
+        return LocalFolderClient(settings.LOCAL_UPLOADS_ROOT)
+
     if settings.DROPBOX_APP_KEY and settings.DROPBOX_APP_SECRET and settings.DROPBOX_REFRESH_TOKEN:
         return dropbox.Dropbox(
             app_key=settings.DROPBOX_APP_KEY,

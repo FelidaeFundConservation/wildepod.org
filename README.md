@@ -5,6 +5,7 @@
 - [Quick Setup](#quick-setup)
   - [Setting up the environment for the first time](#setting-up-the-environment-for-the-first-time)
   - [Strictly Local: Run the Django server locally for the first time](#strictly-local-run-the-django-server-locally-for-the-first-time)
+    - [Trying an upload locally](#trying-an-upload-locally)
     - [What each command does](#what-each-command-does)
     - [Seeded logins](#seeded-logins)
     - [Adjusting the seed data](#adjusting-the-seed-data)
@@ -68,7 +69,7 @@
 
   No gcloud login or GCP credentials are needed: thumbnails are read from and written to the local `media/` folder, annotation queues are kept in memory, and data snapshots are built in-process.
 
-  Not available locally: Dropbox uploads and model processing (MegaDetector / species detection). Those need the cloud environment below.
+  Uploads work too: they are imported from a folder on your computer instead of Dropbox, and a fake detector stands in for MegaDetector and the species model. See [Trying an upload locally](#trying-an-upload-locally).
 
 - **Local with Cloud :** Run the Django server locally but connect to Wildepod cloud services: `config.settings.staging`
 
@@ -103,6 +104,29 @@ restarts, which the autoreloader does on every code change.
 
 That's the whole setup. The rest of this section explains what those commands do and how to adjust things.
 
+#### Trying an upload locally
+
+Locally, uploads come from a folder instead of Dropbox, and a fake detector stands in for the models on
+Cloud Run, so the whole upload pipeline runs on your machine:
+
+1. Start an upload from the Upload page as usual.
+2. The Finalize page names a folder under `local_uploads/` in the repo root. Copy a camera card's images
+   into it (subfolders are fine).
+3. Tick the box and submit. The images are imported in the background: thumbnails go to `media/`, the
+   capture time and GPS position are read from each photo's EXIF, and each image gets detections.
+
+The fake detector does not look at the pictures. It picks a scene from each file's content hash, so the
+same file always gets the same result, and a folder gets a mix of blanks, animals, people and vehicles
+with boxes and species to annotate. Its boxes are made by a bot named `FakeDetector`, never `MegaDetector`.
+
+`UPLOAD_SOURCE` in `.env` picks where uploads come from, and is only read by `config.settings.local`:
+`local_folder` (the default) uses folders under `LOCAL_UPLOADS_ROOT` (default `local_uploads/`), and
+`dropbox` uses the staging Dropbox with the `DROPBOX_*_STAGING` credentials.
+
+Detection is always fake with these settings. The real models on Cloud Run fetch each thumbnail by URL,
+and local thumbnails are not public, so to run them use `config.settings.staging`, whose thumbnails live
+in the bucket.
+
 #### What each command does
 
 - **`migrate`** creates the SQLite database (`db.sqlite3` in the repo root) and all the tables. Migrations are committed to the repo, so you do *not* need to run `makemigrations` first — only run that when you have changed a model. Never run migrations against Staging or Prod unless you know exactly what you're doing.
@@ -134,7 +158,7 @@ uv run manage.py seed_local_data --images 100 --settings=config.settings.local
 uv run manage.py seed_local_data --flush --settings=config.settings.local
 ```
 
-`--flush` deletes **all** images, uploads, bounding boxes and locations in the local database -- not only ones a previous seed created -- then reseeds. If you have hand-made local test data, it goes too. Volunteer accounts are scoped to `@wildepod.local` and superusers are never touched. To reset completely, delete `db.sqlite3` and the `media/` folder and run `migrate` and `seed_local_data` again.
+`--flush` deletes **all** images, uploads, bounding boxes and locations in the local database -- not only ones a previous seed created -- then reseeds. If you have hand-made local test data, it goes too. Volunteer accounts are scoped to `@wildepod.local` and superusers are never touched. To reset completely, delete `db.sqlite3`, the `media/` folder and the `local_uploads/` folder and run `migrate` and `seed_local_data` again.
 
 #### Tips
 

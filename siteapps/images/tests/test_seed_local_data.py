@@ -10,7 +10,7 @@ from allauth.account.models import EmailAddress
 from django.core.management import call_command
 from django.urls import reverse
 
-SEEDED_EMAILS = {"ana@wildepod.local", "ben@wildepod.local", "chris@wildepod.local", "dana@wildepod.local"}
+SEEDED_EMAILS = {"ana@wildepod.local", "ben@wildepod.local", "bobcat@wildepod.local", "dana@wildepod.local"}
 
 
 @pytest.mark.django_db

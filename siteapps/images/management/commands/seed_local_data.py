@@ -144,7 +144,7 @@ class Command(BaseCommand):
         people = [
             ("Ana Ramirez", "ana@wildepod.local", False, False),
             ("Ben Okafor", "ben@wildepod.local", False, False),
-            ("Chris Lindqvist", "chris@wildepod.local", True, False),
+            ("Bobcat", "bobcat@wildepod.local", True, False),
             ("Dana Whitfield", "dana@wildepod.local", False, True),
         ]
         volunteers = []

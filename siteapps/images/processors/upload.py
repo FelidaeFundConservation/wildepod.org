@@ -21,7 +21,6 @@ from django.db.models import Q
 from images.models import Image, Upload
 from images.utils.dropbox_client import create_dropbox_client
 from PIL import Image as PILImage
-from PIL import UnidentifiedImageError
 
 from .image import process_image
 
@@ -242,7 +241,7 @@ def check_image_valid(image):
         try:
             PILImage.open(BytesIO(response.content)).convert("RGB")
             return True
-        except UnidentifiedImageError:
+        except OSError:  # UnidentifiedImageError, or a truncated image that fails to load
             logging.info(f"Couldn't open image {image_file_path}. Staged for deletion.")
             return False
     else:
@@ -258,7 +257,7 @@ def _check_stored_thumbnail_valid(image):
     except FileNotFoundError:
         logging.info(f"Couldn't retrieve image {image.thumbnail_gcloud_path} from media storage.")
         return None
-    except UnidentifiedImageError:
+    except OSError:  # UnidentifiedImageError, or a truncated image that fails to load
         logging.info(f"Couldn't open image {image.thumbnail_gcloud_path}. Staged for deletion.")
         return False
 
@@ -351,7 +350,23 @@ def get_metadata_with_retry(preretrieved_metadata, entry, max_retries=10, delay=
     return None
 
 
-def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, preretrieved_metadata: dict):
+# Right after files land, Dropbox may still be extracting a photo's media info and reports it as
+# pending. Ask again a few times before leaving the file for a later Resume.
+MEDIA_INFO_PENDING_RETRIES = 3
+MEDIA_INFO_PENDING_DELAY = 10
+
+
+def get_ready_metadata(response, dbx):
+    """The file's metadata once Dropbox has its media info, or None if it is still pending."""
+    for _ in range(MEDIA_INFO_PENDING_RETRIES):
+        if not response.media_info.is_pending():
+            return response
+        time.sleep(MEDIA_INFO_PENDING_DELAY)
+        response = dbx.files_get_metadata(response.path_lower, include_media_info=True)
+    return None if response.media_info.is_pending() else response
+
+
+def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, preretrieved_metadata: dict, dbx=None):
     """Process each file in the dropbox directory."""
     # By default, processed return True. This is to ensure that non-image files don't affect upload status
     processed = True
@@ -360,11 +375,20 @@ def process_dropbox_file(upload: Upload, entry: dropbox.files.FileMetadata, prer
     if isinstance(entry, dropbox.files.FileMetadata):
         # Retrieve their metadata along with media info
         response = get_metadata_with_retry(preretrieved_metadata, entry)
+        if response is None:
+            logging.error(f"No metadata retrieved for {entry.path_display}. Leaving it for a later run.")
+            return False
 
         # Dropbox gives media info only for photos and videos. Anything else, such as the data
         # sheet saved into the folder, needs no processing.
         if response.media_info is None:
             return processed
+
+        if response.media_info.is_pending():
+            response = get_ready_metadata(response, dbx or create_dropbox_client())
+            if response is None:
+                logging.warning(f"Media info still pending for {entry.path_display}. Leaving it for a later run.")
+                return False
 
         # Get media info
         media_info = response.media_info.get_metadata()
@@ -504,6 +528,7 @@ def process_upload(upload_id: uuid.UUID, dbx=None):
                 upload=upload,
                 entry=entry,
                 preretrieved_metadata=preretrieved_metadata,
+                dbx=dbx,
             )
             for entry in entries
         ]
@@ -516,8 +541,9 @@ def process_upload(upload_id: uuid.UUID, dbx=None):
                 if i % 200 == 0:
                     logging.info(f"Processed {i+1}/{len(entries)} entries.")
             except Exception as e:
-                logging.error(f"Error processing entry {i+1}/{len(entries)} - {e}")
-                continue
+                # A file that raised was not processed: keep the upload unprocessed so Resume retries it.
+                logging.exception(f"Error processing entry {i+1}/{len(entries)} - {e}")
+                processed_status.append(False)
 
     # Only if all files are successfully processed, mark the upload as processed
     if all(processed_status):
